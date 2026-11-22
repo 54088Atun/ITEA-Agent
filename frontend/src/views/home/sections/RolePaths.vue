@@ -2,9 +2,9 @@
   <section id="roles" class="hp-section">
     <div class="hp-container">
       <header class="hp-section-head">
-        <p class="hp-eyebrow">老师与学生</p>
-        <h2 class="hp-title">老师看到的，和学生看到的</h2>
-        <p class="hp-desc">用的是同一套课程和作业数据，但能看到的范围不一样。</p>
+        <p class="hp-eyebrow">适用用户</p>
+        <h2 class="hp-title">为高校教师与学生而设计</h2>
+        <p class="hp-desc">教师与学生使用同一个教学平台，并分别进入符合自己身份的工作空间。</p>
       </header>
 
       <div class="roles">

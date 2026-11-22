@@ -52,10 +52,6 @@
       <FactStrip />
       <ShowcaseCarousel v-reveal />
       <RolePaths v-reveal />
-      <AgentFlow v-reveal />
-      <CapabilityGrid v-reveal />
-      <TrustSection v-reveal />
-      <SceneFaq v-reveal />
       <ClosingCta />
     </main>
 
@@ -100,10 +96,6 @@ import HeroSection from './sections/HeroSection.vue'
 import FactStrip from './sections/FactStrip.vue'
 import ShowcaseCarousel from './sections/ShowcaseCarousel.vue'
 import RolePaths from './sections/RolePaths.vue'
-import AgentFlow from './sections/AgentFlow.vue'
-import CapabilityGrid from './sections/CapabilityGrid.vue'
-import TrustSection from './sections/TrustSection.vue'
-import SceneFaq from './sections/SceneFaq.vue'
 import ClosingCta from './sections/ClosingCta.vue'
 import './home.css'
 

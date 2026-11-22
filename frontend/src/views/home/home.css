@@ -127,11 +127,9 @@
 }
 
 /* 锚点跳转时给吸顶导航留出距离 */
-#roles,
-#flow,
-#capabilities,
-#trust,
-#faq {
+#about,
+#showcase,
+#roles {
   scroll-margin-top: 80px;
 }
 

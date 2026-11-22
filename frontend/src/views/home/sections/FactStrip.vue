@@ -1,5 +1,5 @@
 <template>
-  <section class="facts" aria-label="平台能力事实">
+  <section id="about" class="facts" aria-label="网站介绍">
     <div class="hp-container">
       <ul class="facts__grid">
         <li v-for="item in facts" :key="item.label" class="facts__item">

@@ -10,15 +10,23 @@
         <p class="hero__lead">{{ hero.lead }}</p>
 
         <div class="hero__actions">
-          <router-link
-            v-for="action in hero.actions"
-            :key="action.label"
-            :to="action.to"
-            :class="['hp-btn', action.primary ? 'hp-btn--primary' : 'hp-btn--ghost']"
-          >
-            {{ action.label }}
-            <el-icon v-if="action.primary"><ArrowRight /></el-icon>
-          </router-link>
+          <template v-for="action in hero.actions" :key="action.label">
+            <a
+              v-if="action.href"
+              :href="action.href"
+              :class="['hp-btn', action.primary ? 'hp-btn--primary' : 'hp-btn--ghost']"
+            >
+              {{ action.label }}
+            </a>
+            <router-link
+              v-else
+              :to="action.to"
+              :class="['hp-btn', action.primary ? 'hp-btn--primary' : 'hp-btn--ghost']"
+            >
+              {{ action.label }}
+              <el-icon v-if="action.primary"><ArrowRight /></el-icon>
+            </router-link>
+          </template>
         </div>
 
         <p class="hero__note">{{ hero.note }}</p>
