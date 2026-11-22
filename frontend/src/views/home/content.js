@@ -20,55 +20,46 @@ export const nav = {
   cta: { label: '注册账号', to: '/login?mode=register' },
 }
 
+const showcaseImage = (prompt) =>
+  `https://trae-api-cn.mchost.guru/api/ide/v1/text_to_image?prompt=${encodeURIComponent(prompt)}&image_size=landscape_16_9`
+
 export const hero = reactive({
-  eyebrow: '认识 ITEA-Agent',
-  titleLead: '面向高校教学的',
-  titleAccent: '智能助教网站。',
-  lead: 'ITEA-Agent 是一个服务高校教师与学生的教学平台。网站将课程资料、作业考试、助教答疑和学情复习集中在一起，帮助教师开展日常教学，也为学生提供随时可用的学习支持。',
+  eyebrow: '高校教学生态 · AI 助教',
+  titleLead: 'ITEA-Agent',
+  titleAccent: '让每一堂课，都有 AI 助教。',
+  lead: '帮老师减负，陪学生进步。课程、作业、答疑与复习，在一个网站里轻松完成。',
+  image: showcaseImage(
+    'wide cinematic editorial photograph of a bright modern Chinese university classroom, a young teacher and university students collaborating around laptops on the right side, authentic joyful learning atmosphere, warm morning sunlight through large windows, deep navy shadows and warm golden highlights, generous calm dark negative space on the left for website headline, premium education campaign photography, realistic people, no text, no logos, no interface frames',
+  ),
   actions: [
-    { label: '登录平台', to: '/login', primary: true },
-    { label: '了解主要功能', href: '#showcase', primary: false },
+    { label: '立即体验', to: '/login?mode=register', primary: true },
+    { label: '看看能做什么', href: '#showcase', primary: false },
   ],
-  note: '教师与学生可使用各自账号登录',
-  features: ['课程与作业', '智能助教答疑', '学情与复习'],
-  preview: {
-    course: '数据结构 · 助教答疑',
-    level: '信息级别：内部',
-    question: '为什么 Dijkstra 不能处理负权边？',
-    answer: [
-      { text: 'Dijkstra 有一个前提：已经确定的最短距离，后面不会再变小。边权都是非负数时才成立。' },
-      { text: '有负权边时，一条更长的路可能过一会儿又变短，已经出队的点得重新放回队列。' },
-      { text: '所以负权图一般改用 Bellman-Ford，多花一点时间，但不会算错。' },
-    ],
-    sourceLabel: '参考来源',
-    source: '数据结构讲义 · 第 12 页',
-    aiTag: 'AI 辅助参考',
-    approval: {
-      title: '写操作待确认',
-      action: '发布作业《最短路径练习》',
-      meta: '发布后学生马上能看到',
-      confirm: '确认',
-      cancel: '取消',
-    },
-  },
+  note: '为高校教师与学生而设计',
 })
 
+export const intro = {
+  eyebrow: '让技术回到教学本身',
+  title: '把重复的事交给 AI，',
+  accent: '把更多时间留给教与学。',
+  desc: '从课堂上的一个提问，到课后的一次复习，AI 助教始终陪着老师与学生。',
+}
+
 export const facts = reactive([
-  { value: '教师与学生', unit: '', label: '服务对象', hint: '面向高校日常教学与学习' },
-  { value: '课程到复习', unit: '', label: '教学内容', hint: '覆盖课前、课中与课后环节' },
-  { value: '智能助教', unit: '', label: '核心能力', hint: '结合课程资料回答学习问题' },
-  { value: '一个网站', unit: '', label: '使用方式', hint: '登录后即可进入对应工作空间' },
+  { value: '不懂，就问', unit: '', label: 'AI 助教随时回应', hint: '围绕课程内容，把复杂的问题讲明白。' },
+  { value: '学完，就练', unit: '', label: '作业与错题一起复习', hint: '把每一次练习，变成看得见的进步。' },
+  { value: '教完，更懂', unit: '', label: '班级情况清晰呈现', hint: '少一点重复整理，多一点教学灵感。' },
 ])
 
 export const roles = reactive([
   {
     key: 'teacher',
     name: '老师',
-    tagline: '在一个工作空间里处理课程、班级与日常教学事项。',
+    tagline: '少些重复事务，多些教学灵感。',
     points: [
-      '创建课程与班级，整理和分享课程资料',
-      '发布作业与考试，查看提交和批改情况',
-      '了解班级学习进度与知识点掌握情况',
+      '课程资料统一整理',
+      '作业考试轻松管理',
+      '班级进步清晰可见',
     ],
     to: '/login?role=teacher&mode=register',
     linkLabel: '进入教师入口',
@@ -77,11 +68,11 @@ export const roles = reactive([
   {
     key: 'student',
     name: '学生',
-    tagline: '围绕自己的课程获得答疑、练习与复习支持。',
+    tagline: '问题不过夜，复习有方向。',
     points: [
-      '查看课程资料，并随时向智能助教提问',
-      '完成作业与考试，整理错题并安排复习',
-      '查看个人学习进度，回顾需要加强的内容',
+      '课程问题随时问',
+      '作业错题一起练',
+      '学习进度随时看',
     ],
     to: '/login?role=student&mode=register',
     linkLabel: '进入学生入口',
@@ -89,60 +80,42 @@ export const roles = reactive([
   },
 ])
 
-/**
- * 首页轮播：图片由文生图接口生成，prompt 在此统一维护
- * 采用 encodeURIComponent 拼接，避免手写编码出错
- */
-const showcaseImage = (prompt) =>
-  `https://trae-api-cn.mchost.guru/api/ide/v1/tool_text_to_image?prompt=${encodeURIComponent(prompt)}&image_size=landscape_16_9`
-
 export const showcase = reactive({
-  eyebrow: '主要功能',
-  title: '围绕日常教与学提供支持',
-  desc: '从课程资料到课后复习，教师与学生可以在同一个网站中完成常见教学事项。',
+  eyebrow: '课堂内外，都有回应',
+  title: '你专注教与学，其余的交给它',
+  desc: '从课上到课后，让每一次提问、练习和进步都自然发生。',
   slides: [
     {
-      tag: '课程',
-      icon: 'Notebook',
-      title: '集中管理课程与教学资料',
-      desc: '教师可以创建课程、整理讲义和知识点，学生可以在自己的课程中查看相关内容。',
-      metric: '课程资料集中查看',
-      alt: '现代大学教室里，教师与学生在自然光下讨论课程内容',
-      image: showcaseImage(
-        'editorial photograph of a modern university classroom in China, teacher and students discussing course material at a wooden table, large windows with soft daylight, shallow depth of field, calm indigo and warm brass tones, professional education photography, no text',
-      ),
-    },
-    {
-      tag: '答疑',
+      tag: '随时问',
       icon: 'ChatDotRound',
-      title: '随时向课程智能助教提问',
-      desc: '学生可以围绕课程内容提问，助教结合已有资料给出解答，并在引用资料时标注来源。',
-      metric: '解答参考课程资料',
-      alt: '学生在笔记本上查看助教回答，引用资料时底部标注来源',
+      title: '有问题，不必等到下课',
+      desc: 'AI 助教结合课程内容，把疑问讲清楚。',
+      metric: '学习，不被一个问题打断',
+      alt: '学生在自然光下使用电脑向 AI 助教提问',
       image: showcaseImage(
-        'editorial photograph of a university student studying with a laptop showing a tutoring chat interface, textbooks and notes on a desk, warm desk lamp light, shallow depth of field, calm navy and cream palette, realistic, no readable text',
+        'editorial photograph of a university student studying with a laptop in a bright modern library, textbooks and notes on a desk, warm sunlight, genuine focused expression, shallow depth of field, calm navy and cream palette, realistic education campaign photography, no readable text, no logos',
       ),
     },
     {
-      tag: '作业',
+      tag: '轻松练',
+      icon: 'Notebook',
+      title: '每一次练习，都更有方向',
+      desc: '作业、考试和错题复习，在一个地方有序完成。',
+      metric: '知道自己学会了什么',
+      alt: '大学生在明亮教室里一起学习和练习',
+      image: showcaseImage(
+        'editorial photograph of university students studying together in a modern Chinese classroom, notebooks and laptops on warm wooden desks, natural collaborative learning moment, large windows with soft daylight, premium realistic education photography, no readable text, no logos',
+      ),
+    },
+    {
+      tag: '放心教',
       icon: 'DataAnalysis',
-      title: '在线完成作业、考试与学情查看',
-      desc: '教师可以发布作业和考试并了解班级学习情况，学生可以在线提交并查看自己的学习记录。',
-      metric: '教学进度清晰可查',
-      alt: '教师在教室里查看投影上的学情页面，学生在座位上听讲',
+      title: '少一些忙碌，多一些关注',
+      desc: '课程、班级与学情集中整理，老师可以把时间留给学生。',
+      metric: '看见每一个班级的进步',
+      alt: '教师在大学教室里与学生亲切交流',
       image: showcaseImage(
-        'editorial photograph of a university teacher reviewing a data dashboard projected in a classroom, students seated in the foreground, soft ambient light, muted blue and warm gold tones, professional education photography, no readable text',
-      ),
-    },
-    {
-      tag: '复习',
-      icon: 'Microphone',
-      title: '把错题与学习记录用于后续复习',
-      desc: '学生可以回顾错题、查看复习安排和个人学习进度，找到需要继续巩固的内容。',
-      metric: '复习内容持续整理',
-      alt: '学生在安静的自习室使用耳机练习口语，桌面上有笔记与平板',
-      image: showcaseImage(
-        'editorial photograph of a student practicing speaking with headphones in a quiet university study room, notebook and tablet on the desk, soft window light, calm blue and warm neutral tones, realistic education photography, no text',
+        'editorial photograph of a friendly university teacher talking with students in a bright modern Chinese classroom, authentic warm teaching moment, soft ambient daylight, muted navy and warm gold tones, premium education campaign photography, realistic people, no readable text, no logos',
       ),
     },
   ],
@@ -291,11 +264,11 @@ export const faqs = reactive([
 ])
 
 export const closing = reactive({
-  title: '欢迎使用 ITEA-Agent',
-  desc: '教师与学生可分别登录自己的账号，进入对应的教学工作空间。如需了解网站或获取使用帮助，请与我们联系。',
+  title: '让下一次教与学，更轻松一点。',
+  desc: '现在注册，认识你的 AI 助教。',
   actions: [
-    { label: '登录平台', to: '/login', primary: true },
-    { label: '联系我们', to: '/contact', primary: false },
+    { label: '立即体验', to: '/login?mode=register', primary: true },
+    { label: '登录平台', to: '/login', primary: false },
   ],
 })
 

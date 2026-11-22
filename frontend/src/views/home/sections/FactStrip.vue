@@ -1,13 +1,22 @@
 <template>
-  <section id="about" class="facts" aria-label="网站介绍">
+  <section id="about" class="intro" aria-label="网站介绍">
     <div class="hp-container">
-      <ul class="facts__grid">
-        <li v-for="item in facts" :key="item.label" class="facts__item">
-          <div class="facts__value">
-            {{ item.value }}<span v-if="item.unit">{{ item.unit }}</span>
-          </div>
-          <div class="facts__label">{{ item.label }}</div>
-          <div class="facts__hint">{{ item.hint }}</div>
+      <div class="intro__head">
+        <div>
+          <p class="hp-eyebrow">{{ intro.eyebrow }}</p>
+          <h2 class="intro__title">
+            {{ intro.title }}<br />
+            <em>{{ intro.accent }}</em>
+          </h2>
+        </div>
+        <p class="intro__desc">{{ intro.desc }}</p>
+      </div>
+
+      <ul class="intro__grid">
+        <li v-for="item in facts" :key="item.label" class="intro__item">
+          <strong>{{ item.value }}</strong>
+          <p class="intro__label">{{ item.label }}</p>
+          <p class="intro__hint">{{ item.hint }}</p>
         </li>
       </ul>
     </div>
@@ -15,77 +24,106 @@
 </template>
 
 <script setup>
-import { facts } from '../content'
+import { facts, intro } from '../content'
 </script>
 
 <style scoped>
-.facts {
-  padding: var(--sp-7) 0;
-  background: var(--bg-subtle);
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+.intro {
+  padding: 112px 0 96px;
+  background: var(--bg-page);
 }
 
-.facts__grid {
+.intro__head {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--sp-6);
-  list-style: none;
+  grid-template-columns: minmax(0, 1.5fr) minmax(260px, 0.5fr);
+  gap: var(--sp-9);
+  align-items: end;
 }
 
-.facts__item {
-  position: relative;
-  padding-left: var(--sp-4);
-}
-
-.facts__item::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 4px;
-  bottom: 4px;
-  width: 2px;
-  border-radius: var(--r-pill);
-  background: var(--grad-accent);
-  opacity: 0.6;
-}
-
-.facts__value {
+.intro__title {
+  margin-top: var(--sp-5);
   font-family: var(--font-serif);
-  font-size: var(--fs-3xl);
+  font-size: clamp(34px, 4vw, 54px);
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
 }
 
-.facts__value span {
-  margin-left: 2px;
+.intro__title em {
+  font-style: normal;
+  color: var(--accent-600);
+}
+
+.intro__desc {
+  padding-bottom: 6px;
   font-size: var(--fs-md);
-  font-weight: 400;
+  line-height: 1.9;
   color: var(--text-secondary);
 }
 
-.facts__label {
-  margin-top: var(--sp-2);
-  font-size: var(--fs-sm);
+.intro__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-7);
+  margin-top: 72px;
+  list-style: none;
+}
+
+.intro__item {
+  padding-top: var(--sp-5);
+  border-top: 1px solid var(--border-strong);
+}
+
+.intro__item strong {
+  font-family: var(--font-serif);
+  font-size: var(--fs-2xl);
   font-weight: 600;
   color: var(--text-primary);
 }
 
-.facts__hint {
-  margin-top: 2px;
-  font-size: var(--fs-xs);
+.intro__label {
+  margin-top: var(--sp-3);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--color-primary-active);
+}
+
+.intro__hint {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: 1.8;
   color: var(--text-secondary);
 }
 
 @media (max-width: 960px) {
-  .facts__grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .intro {
+    padding: 80px 0 64px;
+  }
+
+  .intro__head {
+    grid-template-columns: 1fr;
     gap: var(--sp-5);
   }
 
-  .facts__value {
-    font-size: var(--fs-2xl);
+  .intro__desc {
+    max-width: 620px;
+  }
+
+  .intro__grid {
+    margin-top: 48px;
+  }
+}
+
+@media (max-width: 767px) {
+  .intro__title {
+    font-size: 32px;
+  }
+
+  .intro__grid {
+    grid-template-columns: 1fr;
+    gap: var(--sp-6);
+    margin-top: 40px;
   }
 }
 </style>

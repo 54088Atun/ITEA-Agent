@@ -7,10 +7,6 @@
           <h2 class="hp-title">{{ showcase.title }}</h2>
           <p class="hp-desc">{{ showcase.desc }}</p>
         </div>
-        <div class="showcase__counter" aria-hidden="true">
-          <strong>{{ String(active + 1).padStart(2, '0') }}</strong>
-          <span>/ {{ String(showcase.slides.length).padStart(2, '0') }}</span>
-        </div>
       </header>
 
       <div
