@@ -319,6 +319,7 @@
         <el-button type="danger" :loading="deactivating" @click="doDeactivate">确认注销</el-button>
       </template>
     </el-dialog>
+    <SiteBeian class="profile-beian" />
   </div>
 </template>
 
@@ -336,6 +337,7 @@ import { useUserStore } from '../../stores/user'
 import SkeletonCard from '../../components/SkeletonCard.vue'
 import SkeletonTable from '../../components/SkeletonTable.vue'
 import StateBlock from '../../components/StateBlock.vue'
+import SiteBeian from '../../components/SiteBeian.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -719,6 +721,10 @@ function formatTime(t) {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
+}
+.profile-beian {
+  max-width: 760px;
+  margin: var(--sp-4) auto 0;
 }
 .profile-head {
   display: flex;

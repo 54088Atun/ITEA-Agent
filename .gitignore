@@ -41,6 +41,8 @@ backend/knowledge_base/index/
 .idea/
 .vscode/
 .trae/
+.claude/
+.joycode/
 *.swp
 
 # ===== 系统 =====
@@ -48,11 +50,10 @@ backend/knowledge_base/index/
 Thumbs.db
 
 # ===== 本地验证与运行产物(不入库)=====
-管理员.txt
-测试班级.txt
+测试账号合集.txt
 .screenshots/
 output/
-
+域名信息/
 # ===== 本地文档(不入库)=====
 作品提交说明.pdf
 docs/

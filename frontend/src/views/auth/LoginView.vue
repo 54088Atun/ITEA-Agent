@@ -252,6 +252,7 @@
         </el-dialog>
       </div>
     </section>
+    <SiteBeian class="auth__beian" />
   </div>
 </template>
 
@@ -262,6 +263,7 @@ import { ElMessage } from 'element-plus'
 import { Message, Lock, User } from '@element-plus/icons-vue'
 import { useUserStore } from '../../stores/user'
 import { authApi } from '../../api/auth'
+import SiteBeian from '../../components/SiteBeian.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -608,8 +610,12 @@ function resetForgot() {
 .auth {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   height: 100vh;
   background: var(--bg-page);
+}
+.auth__beian {
+  grid-column: 1 / -1;
 }
 
 /* ===== 品牌区 ===== */
@@ -729,8 +735,10 @@ function resetForgot() {
 /* ===== 表单区 ===== */
 .auth__panel {
   display: flex;
-  align-items: center;
+  align-items: safe center;
   justify-content: center;
+  min-height: 0;
+  overflow-y: auto;
   padding: var(--sp-8) var(--sp-6);
   /* 极淡点阵，避免右侧大面积纯白 */
   background-image: radial-gradient(circle at 1px 1px, var(--line-100) 1px, transparent 0);

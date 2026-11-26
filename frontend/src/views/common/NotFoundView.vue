@@ -1,22 +1,35 @@
 <template>
-  <main class="notfound">
-    <div class="notfound__card">
-      <p class="notfound__code">404</p>
-      <h1 class="notfound__title">页面不存在</h1>
-      <p class="notfound__desc">你访问的地址可能已移动、被删除，或者输入有误。</p>
-      <div class="notfound__actions">
-        <router-link to="/" class="notfound__btn notfound__btn--primary">返回首页</router-link>
-        <router-link to="/login" class="notfound__btn">去登录</router-link>
+  <div class="notfound-page">
+    <main class="notfound">
+      <div class="notfound__card">
+        <p class="notfound__code">404</p>
+        <h1 class="notfound__title">页面不存在</h1>
+        <p class="notfound__desc">你访问的地址可能已移动、被删除，或者输入有误。</p>
+        <div class="notfound__actions">
+          <router-link to="/" class="notfound__btn notfound__btn--primary">返回首页</router-link>
+          <router-link to="/login" class="notfound__btn">去登录</router-link>
+        </div>
       </div>
-    </div>
-  </main>
+    </main>
+    <SiteBeian />
+  </div>
 </template>
 
+<script setup>
+import SiteBeian from '../../components/SiteBeian.vue'
+</script>
+
 <style scoped>
+.notfound-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--bg-page);
+}
 .notfound {
   display: grid;
   place-items: center;
-  min-height: 100vh;
+  flex: 1;
   padding: var(--sp-6);
   background: var(--bg-page);
   background-image: radial-gradient(circle at 1px 1px, var(--line-100) 1px, transparent 0);

@@ -103,6 +103,7 @@
 
       <main class="shell__content">
         <slot />
+        <SiteBeian class="shell__beian" />
       </main>
     </div>
   </div>
@@ -114,6 +115,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowRight, Menu, User } from '@element-plus/icons-vue'
 import { useUserStore } from '../stores/user'
 import { resolveAsset } from '../utils/asset.js'
+import SiteBeian from '../components/SiteBeian.vue'
 
 defineProps({
   brand: { type: String, default: 'ITEA 智能助教' },
@@ -397,6 +399,9 @@ function onLogout() {
 .shell__content > :deep(*) {
   max-width: var(--content-max);
   margin: 0 auto;
+}
+.shell__content > :deep(.shell__beian) {
+  margin-top: var(--sp-5);
 }
 
 @media (max-width: 1100px) {

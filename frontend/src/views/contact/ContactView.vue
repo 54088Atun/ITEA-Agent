@@ -204,6 +204,7 @@
         <span>{{ copyright }}</span>
       </div>
     </footer>
+    <SiteBeian />
   </div>
 </template>
 
@@ -215,6 +216,7 @@ import { useUserStore } from '../../stores/user'
 import { contact } from './content'
 import { reveal } from '../../directives/reveal'
 import { footer } from '../home/content'
+import SiteBeian from '../../components/SiteBeian.vue'
 import '../home/home.css'
 
 const vReveal = reveal

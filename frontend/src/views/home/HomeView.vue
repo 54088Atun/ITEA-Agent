@@ -84,6 +84,7 @@
         <span>Intelligent Teaching Ecosystem Assistant</span>
       </div>
     </footer>
+    <SiteBeian />
   </div>
 </template>
 
@@ -97,6 +98,7 @@ import FactStrip from './sections/FactStrip.vue'
 import ShowcaseCarousel from './sections/ShowcaseCarousel.vue'
 import RolePaths from './sections/RolePaths.vue'
 import ClosingCta from './sections/ClosingCta.vue'
+import SiteBeian from '../../components/SiteBeian.vue'
 import './home.css'
 
 const vReveal = reveal
