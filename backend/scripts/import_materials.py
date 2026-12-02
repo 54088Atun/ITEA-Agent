@@ -11,6 +11,8 @@
       其中 drafts 是"知识点大纲草稿"(teacher.py 的 kp-drafts 接口写入),
       不是课程素材,不能被当作课件入库。
     - 幂等:按 file_path 判重,已登记过的文件直接跳过,重复执行不会重复入库。
+    - 素材类型默认按文件名推断(教学大纲→syllabus,习题/练习→exercise,
+      面试→interview,其余→courseware),也可用 --scope 强制指定。
     - 导入会建立 CourseMaterial + MaterialParseJob,并同步执行解析与内容审核;
       审核通过(approved + done)后由解析流程自动重建课程索引,
       因此不会绕过 moderation_status / parse status 的筛选条件。
@@ -33,6 +35,17 @@ VALID_SCOPES = ("courseware", "syllabus", "exercise", "interview")
 def _norm(path: str) -> str:
     """统一路径比较口径,避免 Windows 大小写/分隔符差异导致重复入库"""
     return os.path.normcase(os.path.abspath(path))
+
+
+def infer_scope(filename: str) -> str:
+    """按文件名推断素材类型,便于同目录下多种资料一次导入"""
+    if "教学大纲" in filename or "大纲" in filename:
+        return "syllabus"
+    if "习题" in filename or "练习" in filename:
+        return "exercise"
+    if "面试" in filename:
+        return "interview"
+    return "courseware"
 
 
 def collect_course_ids(course_id: int | None, scan_all: bool) -> list[int]:
@@ -72,7 +85,7 @@ def iter_material_files(course_dir) -> list:
     return files
 
 
-def import_course(course_id: int, scope: str, dry_run: bool) -> tuple[int, int, int]:
+def import_course(course_id: int, forced_scope: str | None, dry_run: bool) -> tuple[int, int, int]:
     """导入单课素材,返回 (导入成功, 跳过, 失败)"""
     from app.core.config import settings
     from app.db.session import SessionLocal
@@ -108,6 +121,8 @@ def import_course(course_id: int, scope: str, dry_run: bool) -> tuple[int, int, 
                 logger.info("已入库,跳过: %s", path.name)
                 skipped += 1
                 continue
+
+            scope = forced_scope or infer_scope(path.name)
 
             if dry_run:
                 logger.info("[dry-run] 将导入: %s (title=%s, scope=%s)",
@@ -156,8 +171,8 @@ def main():
     parser = argparse.ArgumentParser(description="导入 uploads/<course_id>/ 下未入库的课程素材")
     parser.add_argument("--course-id", type=int, default=None, help="只处理指定课程")
     parser.add_argument("--all", action="store_true", help="扫描 uploads 下所有课程目录")
-    parser.add_argument("--scope", choices=VALID_SCOPES, default="courseware",
-                        help="导入素材的类型(默认 courseware)")
+    parser.add_argument("--scope", choices=VALID_SCOPES, default=None,
+                        help="强制指定素材类型;不填则按文件名推断")
     parser.add_argument("--dry-run", action="store_true", help="只预览,不写库")
     args = parser.parse_args()
 
