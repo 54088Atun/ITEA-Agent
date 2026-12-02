@@ -11,6 +11,7 @@ import os
 import json
 import logging
 import re
+import threading
 import time
 from collections import Counter
 from typing import Optional
@@ -23,6 +24,10 @@ logger = logging.getLogger(__name__)
 
 # 延迟加载的全局单例
 _manager = None
+
+# 按课程粒度的建索引互斥锁:避免并发首问对同一课程重复构建
+_index_locks: dict[int, threading.Lock] = {}
+_index_locks_guard = threading.Lock()
 
 
 class RAGManager:
@@ -376,6 +381,70 @@ def rebuild_course_index(db, course_id: int) -> int:
     return total
 
 
+def _course_index_lock(course_id: int) -> threading.Lock:
+    """取课程对应的建索引锁(不存在则创建),保证同一课程只有一把锁"""
+    with _index_locks_guard:
+        lock = _index_locks.get(course_id)
+        if lock is None:
+            lock = threading.Lock()
+            _index_locks[course_id] = lock
+        return lock
+
+
+def ensure_course_index(course_id: int) -> bool:
+    """确保课程索引存在:缺失时当场用已审核且解析完成的素材补建一次
+
+    索引本身是可现场构建的,之前只在素材解析完成时触发,老课程/重启后
+    内存与磁盘都无索引,导致检索长期报"索引未配置"。这里在检索入口兜底:
+    - 按课程加互斥锁,并发首问不会重复构建;抢不到锁的请求等构建结束后
+      直接读 index_ready,避免重复干活。
+    - 构建成功以 rebuild_course_index/build_index 的结果为准(已落盘元数据
+      并写入内存缓存),不再用 load_index 反查,避免缓存与磁盘状态不一致时误报。
+    - 课程没有已审批且解析完成的素材时返回 False,不伪造片段。
+    - 构建异常只记日志并返回 False,绝不把异常抛进对话主链路。
+    """
+    manager = get_manager()
+    index_ready = getattr(manager, "index_ready", None)
+    if not callable(index_ready):
+        # 仅实现 search 的检索后端不参与按需构建,交由 search 自行处理
+        return True
+
+    if index_ready(course_id):
+        return True
+
+    lock = _course_index_lock(course_id)
+    if not lock.acquire(blocking=False):
+        # 其他请求正在建索引:等它结束后直接读结果,不重复构建
+        lock.acquire()
+        lock.release()
+        return index_ready(course_id)
+
+    try:
+        # 等待锁期间可能已被其他线程建好,二次确认
+        if index_ready(course_id):
+            return True
+
+        from app.db.session import SessionLocal
+
+        db = SessionLocal()
+        try:
+            total = rebuild_course_index(db, course_id)
+        finally:
+            db.close()
+
+        if total > 0:
+            logger.info("课程 %s 按需建索引完成(%d chunks)", course_id, total)
+            return True
+        logger.warning("课程 %s 无已解析素材,无法建立检索索引", course_id)
+        return False
+    except Exception as exc:  # noqa: BLE001
+        # 建索引失败不影响对话主流程,检索层按不可用处理
+        logger.error("课程 %s 按需建索引失败: %s", course_id, exc)
+        return False
+    finally:
+        lock.release()
+
+
 # ---------- 工具入口 ----------
 
 def rag_search(
@@ -388,7 +457,8 @@ def rag_search(
     """知识库检索工具(课程索引就绪时可用;向量依赖缺失时走词法检索)
 
     课程事实题应优先使用 `course_evidence`(复用课程检索 API);本工具用于
-    已显式构建索引的场景,未配置索引或依赖缺失时返回明确不可用,不伪造来源。
+    已显式构建索引的场景。索引缺失时会当场按需补建一次,课程确无已解析
+    素材时返回明确不可用,不伪造来源。
 
     Args:
         query: 检索问题
@@ -409,16 +479,15 @@ def rag_search(
             "error": scope_error,
         }
     try:
-        manager = get_manager()
-        load_index = getattr(manager, "load_index", None)
-        if callable(load_index) and not load_index(course_id):
-            logger.warning("课程 %s 未配置检索索引,返回不可用", course_id)
+        # 索引缺失时按需补建;仍不可用说明课程没有已解析素材
+        if not ensure_course_index(course_id):
+            logger.warning("课程 %s 暂无已解析资料,检索不可用", course_id)
             return {
                 "fragments": [],
-                "context": "(检索不可用: 课程索引未配置)",
+                "context": "(检索不可用: 本课程暂无已解析的资料)",
                 "error": "index_unavailable",
             }
-        fragments = manager.search(query, course_id, scope, top_k)
+        fragments = get_manager().search(query, course_id, scope, top_k)
         # 拼接为带来源标注的上下文文本,供 prompt 注入与反思层校验
         context_parts = [
             f"[{i+1}] (来源: {f['source']}) {f['text']}"
