@@ -51,6 +51,20 @@
               <el-form-item prop="password" label="密码">
                 <el-input v-model="loginForm.password" type="password" placeholder="请输入密码" size="large" :prefix-icon="Lock" show-password @input="clearLoginError" />
               </el-form-item>
+              <p v-if="judgeFilled" class="auth__judge">
+                <span>评委体验 · 已填入 {{ judgeEmail }}</span>
+                <el-link type="primary" :underline="false" @click="clearJudgeAccount">清空</el-link>
+              </p>
+              <el-button
+                v-else
+                text
+                type="primary"
+                size="small"
+                class="auth__judge-fill"
+                @click="fillJudgeAccount"
+              >
+                填入评委体验账号（管理员视角）
+              </el-button>
               <el-form-item v-if="captcha.required" label="验证码">
                 <div class="auth__captcha">
                   <el-input
@@ -280,6 +294,10 @@ const loginFormRef = ref()
 const regFormRef = ref()
 
 const loginForm = reactive({ email: '', password: '' })
+// 评审演示用管理员账号:进入登录页自动填入,可一键清空后改用其他账号
+const judgeEmail = 'judge@campus.edu'
+const judgePassword = 'Demo@123456'
+const judgeFilled = ref(false)
 const regForm = reactive({ name: '', email: '', password: '', role: initialRole, emailCode: '' })
 const captcha = reactive({ required: false, id: '', image: '' })
 const captchaCode = ref('')
@@ -311,12 +329,29 @@ const forgotCountdown = ref(0)
 const forgotMaskedEmail = ref('')
 let forgotTimer = null
 
-onMounted(loadCaptcha)
+onMounted(() => {
+  fillJudgeAccount()
+  loadCaptcha()
+})
 onUnmounted(() => {
   clearInterval(regTimer)
   clearInterval(activateTimer)
   clearInterval(forgotTimer)
 })
+
+function fillJudgeAccount() {
+  loginForm.email = judgeEmail
+  loginForm.password = judgePassword
+  judgeFilled.value = true
+  clearLoginError()
+}
+
+function clearJudgeAccount() {
+  loginForm.email = ''
+  loginForm.password = ''
+  judgeFilled.value = false
+  clearLoginError()
+}
 
 async function loadCaptcha() {
   captchaLoading.value = true
@@ -815,6 +850,22 @@ function resetForgot() {
   justify-content: flex-end;
   margin-top: calc(var(--sp-4) * -1 + 2px);
   margin-bottom: var(--sp-3);
+  font-size: var(--fs-xs);
+}
+/* 评委体验账号:自动填充提示与一键回填入口 */
+.auth__judge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: calc(var(--sp-4) * -1 + 2px) 0 var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.auth__judge-fill {
+  height: auto;
+  margin: calc(var(--sp-4) * -1 + 2px) 0 var(--sp-3);
+  padding: 0;
   font-size: var(--fs-xs);
 }
 .auth__captcha {
