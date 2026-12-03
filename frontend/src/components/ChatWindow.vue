@@ -141,6 +141,17 @@
               </ul>
             </div>
 
+            <!-- 反思过程:默认折叠,弱化展示;最终答案在其后输出 -->
+            <div v-if="msg.reflections?.length" class="reflect-box">
+              <button class="reflect-box__head" type="button" @click="msg.reflectOpen = !msg.reflectOpen">
+                <el-icon><ArrowDown /></el-icon>
+                <span>反思过程 · {{ msg.reflections.length }} 轮（已据此修正）</span>
+              </button>
+              <ul v-show="msg.reflectOpen" class="reflect-box__list">
+                <li v-for="(note, ni) in msg.reflections" :key="ni">{{ note }}</li>
+              </ul>
+            </div>
+
             <!-- 正文：流式走段落缓存，避免逐 token 全文重渲染 -->
             <div v-if="msgBodyHtml(msg)" class="md-body msg__md" v-html="msgBodyHtml(msg)"></div>
             <span v-if="msg.streaming && msgBodyHtml(msg)" class="msg__cursor"></span>
@@ -1888,6 +1899,8 @@ function runStream(url, body) {
     streaming: true,
     stepsOpen: true,
     statusList: [],
+    reflections: [],
+    reflectOpen: false,
     securityLevel: '',
     error: '',
     reconnecting: false,
@@ -2099,8 +2112,12 @@ function attachStream(assistantMsg, url, body) {
         }
       } else if (type === 'reflect') {
         assistantMsg.statusList.push({
-          type: 'warning', icon: 'Refresh', text: `反思校验(第${data.round}轮)`,
+          type: 'warning', icon: 'Refresh', text: `反思校验（第 ${data.round} 轮）未通过，已自动修正`,
         })
+        if (data.notes) {
+          if (!assistantMsg.reflections) assistantMsg.reflections = []
+          assistantMsg.reflections.push(data.notes)
+        }
       } else if (type === 'plan_revised') {
         const text = (data.instructions || []).join('；')
         assistantMsg.statusList.push({
@@ -3497,6 +3514,38 @@ async function copy(text) {
   padding: 3px 0;
   font-size: 12px;
   color: var(--text-placeholder);
+}
+
+/* 反思过程:弱于正文的字号与颜色,默认折叠 */
+.reflect-box {
+  max-width: 620px;
+  margin: 0 0 10px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--border);
+}
+.reflect-box__head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-placeholder);
+}
+.reflect-box__head:hover {
+  color: var(--text-secondary);
+}
+.reflect-box__list {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-placeholder);
+}
+.reflect-box__list li + li {
+  margin-top: 2px;
 }
 
 /* ---------- 操作条 ---------- */
