@@ -151,6 +151,30 @@ def test_ai_analyze_rejects_foreign_wrong_question(db, monkeypatch):
     assert exc.value.status_code == 404
 
 
+def test_manual_create_stores_fields_and_plan(db):
+    from app.models.classroom import CourseEnrollment
+
+    session, _, _ = db
+    session.add(CourseEnrollment(course_id=10, student_id=3))
+    session.commit()
+    req = student_api.WrongQuestionCreate(
+        course_id=10,
+        question_content="手动录入:年龄 18-60 的边界值有哪些?",
+        kp_name="边界值分析",
+        error_type="粗心大意",
+        my_answer="18、60",
+        correct_answer="17、18、19、59、60、61",
+        analysis="边界值取边界及其两侧相邻值。",
+    )
+    out = student_api.create_wrong_question(req, session.get(User, 3), session)
+    assert out.my_answer == "18、60"
+    assert out.correct_answer == "17、18、19、59、60、61"
+    assert out.analysis.startswith("边界值取边界")
+    row = session.get(WrongQuestion, out.id)
+    assert row.kp_id == 31
+    assert session.query(ReviewPlan).filter_by(wrong_question_id=row.id).count() == 1
+
+
 def test_mastery_updated_by_review_write(db, monkeypatch):
     session, Session, _ = db
     monkeypatch.setattr(memory_node, "SessionLocal", Session)

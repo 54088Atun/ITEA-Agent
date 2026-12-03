@@ -9,6 +9,9 @@
         <el-select v-model="courseId" placeholder="选择课程" filterable style="width: 220px" @change="onCourseChange">
           <el-option v-for="c in courses" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
+        <el-button :disabled="!courseId" @click="openManual">
+          <el-icon><Plus /></el-icon> 手动录入
+        </el-button>
         <el-button @click="load" :disabled="!courseId">
           <el-icon><Refresh /></el-icon> 刷新
         </el-button>
@@ -182,11 +185,54 @@
         <el-button type="primary" @click="practiceVisible = false">完成</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="manualVisible" title="手动录入错题" width="620px">
+      <el-form label-width="90px">
+        <el-form-item label="知识点">
+          <el-select v-model="manualForm.kp_name" clearable placeholder="选择知识点（可选）" style="width: 100%">
+            <el-option
+              v-for="(name, id) in kpMap"
+              :key="id"
+              :label="name"
+              :value="name"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="错因类型">
+          <el-select v-model="manualForm.error_type" style="width: 100%">
+            <el-option v-for="t in errorTypes" :key="t" :label="t" :value="t" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="题目" required>
+          <el-input
+            v-model="manualForm.question_content"
+            type="textarea"
+            :rows="4"
+            maxlength="2000"
+            show-word-limit
+            placeholder="粘贴题目原文（含选项更佳）"
+          />
+        </el-form-item>
+        <el-form-item label="我的作答">
+          <el-input v-model="manualForm.my_answer" type="textarea" :rows="2" placeholder="选填" />
+        </el-form-item>
+        <el-form-item label="正确答案">
+          <el-input v-model="manualForm.correct_answer" type="textarea" :rows="2" placeholder="选填" />
+        </el-form-item>
+        <el-form-item label="解析">
+          <el-input v-model="manualForm.analysis" type="textarea" :rows="3" placeholder="选填，可保存标准解析或你的笔记" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="manualVisible = false">取消</el-button>
+        <el-button type="primary" :loading="manualSaving" @click="submitManual">保存到错题本</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { studentApi } from '../../api/student'
@@ -207,6 +253,17 @@ const dialogVisible = ref(false)
 const current = ref(null)
 const generating = ref(false)
 const analyzing = ref(false)
+const manualVisible = ref(false)
+const manualSaving = ref(false)
+const errorTypes = ['概念不清', '逻辑错误', '语法错误', '思路偏差', '粗心大意', '方法不当']
+const manualForm = reactive({
+  kp_name: '',
+  error_type: '概念不清',
+  question_content: '',
+  my_answer: '',
+  correct_answer: '',
+  analysis: '',
+})
 const practiceVisible = ref(false)
 const practiceItems = ref([])
 const practiceRecommendation = ref(null)
@@ -346,8 +403,45 @@ async function analyzeCurrent() {
   }
 }
 
-async function addToWrong(item) {
+function openManual() {
+  Object.assign(manualForm, {
+    kp_name: '',
+    error_type: '概念不清',
+    question_content: '',
+    my_answer: '',
+    correct_answer: '',
+    analysis: '',
+  })
+  manualVisible.value = true
+}
+
+async function submitManual() {
+  const content = manualForm.question_content.trim()
+  if (content.length < 5) {
+    ElMessage.warning('请填写题目内容（至少 5 个字）')
+    return
+  }
+  if (!courseId.value) return
+  manualSaving.value = true
   try {
+    await studentApi.createWrongQuestion({
+      course_id: courseId.value,
+      question_content: content,
+      kp_name: manualForm.kp_name || null,
+      error_type: manualForm.error_type,
+      my_answer: manualForm.my_answer.trim() || null,
+      correct_answer: manualForm.correct_answer.trim() || null,
+      analysis: manualForm.analysis.trim() || null,
+    })
+    ElMessage.success('已加入错题本，并生成首轮复习计划')
+    manualVisible.value = false
+    await load()
+  } catch { /* 拦截器已提示 */ } finally {
+    manualSaving.value = false
+  }
+}
+
+async function addToWrong(item) {  try {
     await studentApi.createWrongQuestion({
       course_id: courseId.value,
       question_content: item.question,
