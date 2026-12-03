@@ -70,6 +70,18 @@ async def reflect_node(state: AgentState) -> dict:
             "final_output": output,
         }
 
+    # 面试实训是角色扮演对话:只做标注兜底,不做 RAG/幻觉复核,
+    # 否则每轮技术追问都会因"无知识库依据"被判定失败并整段重写,
+    # 导致前端长时间停留在反思状态、输入框不可用。
+    if state.get("branch") == "interview":
+        if AI_TAG not in output:
+            output += "\n\n[AI 辅助参考,请师生审核]"
+        return {
+            "reflection_passed": True,
+            "reflection_count": count + 1,
+            "final_output": output,
+        }
+
     # ---- 第一道:规则快检 ----
     # admin 分支、无可见课程、课程无检索资料时都不做 RAG 必备检查,否则会反复重写
     is_admin = state.get("branch") == "admin"
