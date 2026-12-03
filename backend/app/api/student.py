@@ -1154,6 +1154,10 @@ def create_wrong_question(
         kp_id=kp_id,
         question_content=req.question_content[:2000],
         error_type=req.error_type or "概念不清",
+        my_answer=(req.my_answer or None),
+        correct_answer=(req.correct_answer or None),
+        analysis=(req.analysis or None),
+        ai_analysis=(req.ai_analysis or None),
     )
     db.add(wq)
     db.flush()
@@ -1166,10 +1170,7 @@ def create_wrong_question(
     ))
     db.commit()
     db.refresh(wq)
-    return WrongQuestionOut(
-        id=wq.id, kp_id=wq.kp_id, question_content=wq.question_content,
-        error_type=wq.error_type, created_at=wq.created_at,
-    )
+    return _wrong_question_out(db, student.id, wq)
 
 
 @router.post("/wrong-questions/{wrong_id}/ai-analyze", response_model=WrongQuestionOut)

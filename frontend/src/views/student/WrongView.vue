@@ -228,7 +228,19 @@ onMounted(async () => {
     if (courses.value.length) {
       const requestedId = Number(route.query.course_id)
       const requestedCourse = courses.value.find((course) => course.id === requestedId)
-      courseId.value = (requestedCourse || courses.value[0]).id
+      if (requestedCourse) {
+        courseId.value = requestedCourse.id
+      } else {
+        // 默认选中已有错题的课程,避免首屏落在空课程上
+        let chosen = courses.value[0]
+        for (const course of courses.value) {
+          try {
+            const rows = await studentApi.wrongQuestions(course.id)
+            if (rows.length) { chosen = course; break }
+          } catch { /* ignore */ }
+        }
+        courseId.value = chosen.id
+      }
       await onCourseChange()
     }
   } catch { /* ignore */ }
@@ -341,6 +353,7 @@ async function addToWrong(item) {
       question_content: item.question,
       kp_name: item.kp_name,
       error_type: '练习生成',
+      analysis: item.hint || null,
     })
     item.added = true
     ElMessage.success('已加入错题本')

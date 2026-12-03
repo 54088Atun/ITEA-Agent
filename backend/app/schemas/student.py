@@ -96,6 +96,10 @@ class WrongQuestionCreate(BaseModel):
     question_content: str
     kp_name: Optional[str] = None
     error_type: Optional[str] = "概念不清"
+    my_answer: Optional[str] = None
+    correct_answer: Optional[str] = None
+    analysis: Optional[str] = None
+    ai_analysis: Optional[str] = None
 
 
 class NotificationPreferenceUpdate(BaseModel):

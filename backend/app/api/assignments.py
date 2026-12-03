@@ -23,6 +23,9 @@ from app.models.classroom import (
     ClassAnnouncement, ClassMember, Classroom, CourseEnrollment,
 )
 from app.models.course import Course
+from app.models.profile import (
+    MasteryRecord, ReviewPlan, StudentProfile, WrongQuestion,
+)
 from app.models.question import Question
 from app.models.user import User
 from app.schemas.admin import BatchItemError, BatchResult
@@ -191,6 +194,89 @@ def _auto_grade_answers(db: Session, assignment_id: int, sub: Submission) -> tup
         f"客观题自动判分 {awarded_total}/{objective_total} 分；"
         "文本与简答部分请教师复核"
     )
+
+
+def _reflow_assignment_wrong_questions(db: Session, assignment_id: int, sub: Submission) -> int:
+    """把作业客观题失分幂等写入错题本、复习计划与知识点掌握度
+
+    参考答案/解析只在教师确认成绩后回填,避免提前泄题。
+    """
+    pairs = _assignment_question_rows(db, assignment_id)
+    if not pairs:
+        return 0
+    assignment = db.get(Assignment, assignment_id)
+    if not assignment or not assignment.course_id:
+        return 0
+    profile = db.query(StudentProfile).filter(
+        StudentProfile.user_id == sub.student_id,
+        StudentProfile.course_id == assignment.course_id,
+    ).first()
+    if not profile:
+        profile = StudentProfile(
+            user_id=sub.student_id, course_id=assignment.course_id,
+            overall_progress=0,
+        )
+        db.add(profile)
+        db.flush()
+    answers = _submission_answer_map(db, sub.id)
+    reveal = bool(sub.confirmed_at)
+    created_count = 0
+    for link, question in pairs:
+        if question.type not in OBJECTIVE_TYPES:
+            continue
+        answer_row = answers.get(question.id)
+        given = (answer_row.answer if answer_row else "") or ""
+        _, is_correct = grade_objective(question, given, link.score)
+        if is_correct:
+            continue
+        source_id = f"{sub.id}:{question.id}"
+        wrong = db.query(WrongQuestion).filter(
+            WrongQuestion.profile_id == profile.id,
+            WrongQuestion.source_type == "assignment",
+            WrongQuestion.source_id == source_id,
+        ).first()
+        created = wrong is None
+        if created:
+            content = f"【作业错题】{question.stem}\n我的作答：{given or '（未作答）'}"
+            wrong = WrongQuestion(
+                profile_id=profile.id,
+                kp_id=question.kp_id,
+                question_content=content[:4000],
+                error_type="作业失分",
+                source_type="assignment",
+                source_id=source_id,
+            )
+            db.add(wrong)
+            db.flush()
+            created_count += 1
+        if reveal:
+            wrong.correct_answer = question.answer
+            wrong.analysis = question.analysis
+        if not db.query(ReviewPlan).filter(
+            ReviewPlan.wrong_question_id == wrong.id,
+        ).first():
+            db.add(ReviewPlan(
+                wrong_question_id=wrong.id,
+                next_review_at=datetime.utcnow() + timedelta(days=1),
+                review_count=0,
+                interval_days=1,
+                status="pending",
+            ))
+        if created and question.kp_id:
+            mastery = db.query(MasteryRecord).filter(
+                MasteryRecord.profile_id == profile.id,
+                MasteryRecord.kp_id == question.kp_id,
+            ).first()
+            if not mastery:
+                mastery = MasteryRecord(
+                    profile_id=profile.id, kp_id=question.kp_id,
+                    mastery_level=100,
+                )
+                db.add(mastery)
+                db.flush()
+            mastery.mastery_level = max(0, (mastery.mastery_level or 0) - 10)
+            mastery.last_assessed_at = datetime.utcnow()
+    return created_count
 
 
 def _teacher_summary(row: Assignment, total: int, pending: int) -> dict:
@@ -528,6 +614,8 @@ def confirm_grade(
     sub.feedback = req.feedback if req.feedback is not None else sub.ai_feedback
     sub.confirmed_at = datetime.utcnow()
     sub.confirmed_by = teacher.id
+    # 确认后再回填正确答案/解析到错题本,避免提前泄题
+    _reflow_assignment_wrong_questions(db, sub.assignment_id, sub)
     record_executed(
         db, teacher, action, target_type="submission", target_id=sub.id,
         detail={"score": sub.score},
@@ -939,6 +1027,7 @@ def submit_assignment(
             sub.ai_score = suggestion
             sub.ai_feedback = feedback
             sub.ai_graded_at = datetime.utcnow()
+            _reflow_assignment_wrong_questions(db, row.id, sub)
 
     db.commit()
     db.refresh(sub)

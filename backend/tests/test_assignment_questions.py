@@ -258,3 +258,51 @@ def test_teacher_detail_includes_answers_and_questions(db):
     assert submission["answers"]["101"]["answer"] == "A"
     assert submission["answers"]["101"]["is_correct"] is True
     assert submission["answers"]["103"]["is_correct"] is False
+
+
+def test_wrong_answers_auto_added_to_wrong_book(db):
+    from app.models.profile import ReviewPlan, StudentProfile, WrongQuestion
+
+    data = _create(db, [(101, 5), (102, 10), (103, 5)])
+    student = db.get(User, 3)
+    submit_assignment(
+        data["id"],
+        SubmissionCreate(answers={"101": "B", "102": "A", "103": "true"}),
+        student, db,
+    )
+
+    profile = db.query(StudentProfile).filter_by(
+        user_id=student.id, course_id=10,
+    ).one()
+    wrong_rows = db.query(WrongQuestion).filter_by(
+        profile_id=profile.id, source_type="assignment",
+    ).all()
+    assert len(wrong_rows) == 2
+    assert all("作业错题" in row.question_content for row in wrong_rows)
+    # 未确认前不下发答案
+    assert all(row.correct_answer is None for row in wrong_rows)
+    assert db.query(ReviewPlan).filter(
+        ReviewPlan.wrong_question_id.in_([row.id for row in wrong_rows]),
+    ).count() == 2
+
+    sub = db.query(Submission).filter_by(assignment_id=data["id"]).one()
+    confirm_grade(sub.id, GradeConfirmRequest(), db.get(User, 1), db)
+    for row in wrong_rows:
+        db.refresh(row)
+        assert row.correct_answer
+    # 幂等:重复确认不会重复建错题
+    confirm_grade(sub.id, GradeConfirmRequest(), db.get(User, 1), db)
+    assert db.query(WrongQuestion).filter_by(
+        profile_id=profile.id, source_type="assignment",
+    ).count() == 2
+
+
+def test_correct_answers_not_added_to_wrong_book(db):
+    from app.models.profile import WrongQuestion
+
+    data = _create(db, [(101, 5), (103, 5)])
+    submit_assignment(
+        data["id"], SubmissionCreate(answers={"101": "A", "103": "true"}),
+        db.get(User, 3), db,
+    )
+    assert db.query(WrongQuestion).count() == 0

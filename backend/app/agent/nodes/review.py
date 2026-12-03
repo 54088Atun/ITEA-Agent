@@ -7,6 +7,7 @@
 - 输出掌握度更新 → 写入 profile_updates 供 memory_write_node 持久化
 """
 import logging
+import re
 from datetime import datetime, timedelta
 
 from app.agent.state import AgentState
@@ -107,7 +108,12 @@ async def review_node(state: AgentState) -> dict:
     )
 
     # 0. 未显式提交错题时按"查询/诊断"处理:不写错题,避免任意提问污染学情
-    if not state.get("review_submit"):
+    #    识别"题目+我的答案+正确答案/做错"类描述,视为提交错题,真正写入错题本
+    submit_like = (
+        len(user_input) >= 30
+        and re.search(r"(题目|题干|我的答案|我的作答|我选|我答|正确答案|答案是|做错|错题[:：])", user_input)
+    )
+    if not state.get("review_submit") and not submit_like:
         return await _diagnose(
             state, user_input, snapshot_str, rag_context, raw_context, sources,
         )

@@ -551,6 +551,14 @@ def main():
             {q1.id: "A", q2.id: "正确", q3.id: "A"},
         )
 
+        # 已提交作业的错题回填到错题本(幂等)
+        from app.api.assignments import _reflow_assignment_wrong_questions
+
+        for sub in db.query(Submission).filter(
+            Submission.student_id == student.id,
+        ).all():
+            _reflow_assignment_wrong_questions(db, sub.assignment_id, sub)
+
         db.commit()
         print(
             f"ok: student={student.email} course={course.id}({course.name}) "

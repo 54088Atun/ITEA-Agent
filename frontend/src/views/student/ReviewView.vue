@@ -173,7 +173,19 @@ onMounted(async () => {
     if (courses.value.length) {
       const requestedId = Number(route.query.course_id)
       const requestedCourse = courses.value.find((course) => course.id === requestedId)
-      courseId.value = (requestedCourse || courses.value[0]).id
+      if (requestedCourse) {
+        courseId.value = requestedCourse.id
+      } else {
+        // 默认选中已有复习计划的课程,避免首屏空白
+        let chosen = courses.value[0]
+        for (const course of courses.value) {
+          try {
+            const rows = await studentApi.reviewPlans(course.id)
+            if (rows.length) { chosen = course; break }
+          } catch { /* ignore */ }
+        }
+        courseId.value = chosen.id
+      }
       if (targetWrongId.value) statusFilter.value = 'all'
       await load()
     }

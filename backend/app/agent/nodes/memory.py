@@ -358,6 +358,31 @@ def memory_write_node(state: AgentState) -> dict:
             if not content:
                 continue
             kp_id = _resolve_kp_id(db, course_id, wq.get("knowledge_point", ""))
+            existing = db.query(WrongQuestion).filter(
+                WrongQuestion.profile_id == profile.id,
+                WrongQuestion.question_content == content,
+            ).first()
+            if existing:
+                # 同一道题再次复盘:更新分析而不是重复入库
+                existing.kp_id = existing.kp_id or kp_id
+                existing.error_type = _safe_memory_text(
+                    wq.get("error_type") or existing.error_type or "概念不清", 50,
+                )
+                existing.my_answer = _safe_memory_text(
+                    wq.get("my_answer"), 2000,
+                ) or existing.my_answer
+                existing.correct_answer = _safe_memory_text(
+                    wq.get("correct_answer"), 2000,
+                ) or existing.correct_answer
+                existing.analysis = _safe_memory_text(
+                    wq.get("analysis"), 4000,
+                ) or existing.analysis
+                existing.ai_analysis = _safe_memory_text(
+                    wq.get("ai_analysis"), 4000,
+                ) or existing.ai_analysis
+                new_wq_ids.add(existing.id)
+                written.append("wrong_question")
+                continue
             new_wq = WrongQuestion(
                 profile_id=profile.id,
                 kp_id=kp_id,  # 未匹配到知识点时为 None(字段可空)
