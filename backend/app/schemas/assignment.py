@@ -1,8 +1,13 @@
 """作业 / 分享码相关请求模型"""
 from datetime import datetime
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+
+class AssignmentQuestionItem(BaseModel):
+    question_id: int
+    score: int = Field(5, ge=1, le=100)
 
 
 class AssignmentCreate(BaseModel):
@@ -16,16 +21,26 @@ class AssignmentCreate(BaseModel):
     due_at: Optional[datetime] = None
     allow_late: bool = False
     publish: bool = True
+    questions: List[AssignmentQuestionItem] = Field(default_factory=list)
 
 
 class SubmissionCreate(BaseModel):
-    content: str = Field(..., min_length=1, max_length=20000)
+    content: Optional[str] = Field(None, max_length=20000)
+    answers: Dict[str, str] = Field(default_factory=dict)
     attachment_url: Optional[str] = None
     draft: bool = False
 
+    @model_validator(mode="after")
+    def _require_content_or_answers(self):
+        text = (self.content or "").strip()
+        answered = any((value or "").strip() for value in self.answers.values())
+        if not text and not answered:
+            raise ValueError("请完整作答后再提交")
+        return self
+
 
 class GradeConfirmRequest(BaseModel):
-    score: int = Field(..., ge=0, le=100)
+    score: Optional[int] = Field(None, ge=0, le=100)
     feedback: Optional[str] = None
 
 

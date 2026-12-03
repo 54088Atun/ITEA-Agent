@@ -149,7 +149,11 @@ onMounted(async () => {
     // /course/list 直接返回数组
     const data = await courseApi.list()
     courses.value = Array.isArray(data) ? data : []
-    if (courses.value.length) courseId.value = courses.value[0].id
+    if (courses.value.length) {
+      const requestedId = Number(route.query.course_id)
+      const requestedCourse = courses.value.find((course) => course.id === requestedId)
+      courseId.value = (requestedCourse || courses.value[0]).id
+    }
   } catch { /* ignore */ }
   try {
     assignments.value = await studentApi.interviewAssignments()
@@ -167,6 +171,14 @@ function startFromAssignment(assignment) {
   currentAssignment.value = assignment
   beginInterview()
 }
+
+watch(() => route.query.course_id, (value) => {
+  const requestedId = Number(value)
+  if (!requestedId || requestedId === courseId.value) return
+  if (!courses.value.some((course) => course.id === requestedId)) return
+  courseId.value = requestedId
+  onCourseChange()
+})
 
 function onCourseChange() {
   active.value = false

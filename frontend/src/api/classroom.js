@@ -1,4 +1,4 @@
-import http from './http'
+import http from './http.js'
 
 /** 班级接口:教师建班/邀请,学生凭码加入 */
 export const classroomApi = {
@@ -89,6 +89,10 @@ export const classroomApi = {
   // ---------- 学生端 ----------
   mine() {
     return http.get('/classes/student/mine')
+  },
+  /** 学生班级学习枢纽：班级信息、课程与公告 */
+  studentDetail(id) {
+    return http.get(`/classes/${id}/student-detail`)
   },
   join(inviteCode) {
     return http.post('/classes/student/join', { invite_code: inviteCode })

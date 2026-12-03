@@ -39,6 +39,18 @@ class Classroom(Base):
     created_at = Column(DateTime, server_default=func.now())
 
 
+class ClassCourse(Base):
+    """班级课程关联:保留 classes.course_id 作为主课程,同时支持一班多课"""
+    __tablename__ = "class_courses"
+    __table_args__ = (
+        UniqueConstraint("class_id", "course_id", name="uq_class_course"),
+    )
+
+    id = Column(BigIntPK, primary_key=True, autoincrement=True)
+    class_id = Column(BigInteger, ForeignKey("classes.id"), nullable=False, index=True)
+    course_id = Column(BigInteger, ForeignKey("courses.id"), nullable=False, index=True)
+
+
 class ClassMember(Base):
     """班级成员:学生或任课教师;角色仅在班级内生效"""
     __tablename__ = "class_members"

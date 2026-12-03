@@ -48,15 +48,52 @@
         </div>
 
         <template v-if="progress">
-          <!-- 概览：统一 KPI 卡组 -->
-          <div class="kpi-grid">
+          <!-- 学习任务统计：全部来自 learning-stats，不再展示无采集依据的总体进度 -->
+          <div v-if="stats" class="kpi-grid">
             <div class="kpi">
-              <div class="kpi__label">总体学习进度</div>
-              <div class="kpi__value">
-                <CountUp :value="Math.round(progress.overall_progress || 0)" /><span class="kpi__unit">分</span>
-              </div>
-              <div class="kpi__hint">课程整体完成度</div>
+              <div class="kpi__label">任务完成率</div>
+              <div class="kpi__value">{{ taskCompletionRate }}<span class="kpi__unit">%</span></div>
+              <div class="kpi__hint">作业与考试共 {{ taskTotal }} 项，已提交 {{ taskSubmitted }} 项</div>
             </div>
+            <div class="kpi">
+              <div class="kpi__label">作业提交</div>
+              <div class="kpi__value">
+                <CountUp :value="stats.assignment_submitted" /><span class="kpi__unit">/ {{ stats.assignment_total }} 份</span>
+              </div>
+              <div class="kpi__hint">提交率 {{ stats.assignment_completion_rate }}% · 已批改 {{ stats.assignment_graded }} 份</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi__label">考试完成</div>
+              <div class="kpi__value">
+                <CountUp :value="stats.exam_submitted" /><span class="kpi__unit">/ {{ stats.exam_total }} 场</span>
+              </div>
+              <div class="kpi__hint">完成率 {{ stats.exam_completion_rate }}% · 平均分 {{ stats.exam_average_score }}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi__label">错题记录</div>
+              <div class="kpi__value"><CountUp :value="stats.wrong_question_count" /><span class="kpi__unit">道</span></div>
+              <div class="kpi__hint">本课程累计收录</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi__label">待复习</div>
+              <div class="kpi__value"><CountUp :value="stats.due_review_count" /><span class="kpi__unit">项</span></div>
+              <div class="kpi__hint">已到复习时间 · 累计复习 {{ stats.completed_review_count }} 项</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi__label">面试实训</div>
+              <div class="kpi__value"><CountUp :value="stats.interview_count" /><span class="kpi__unit">次</span></div>
+              <div class="kpi__hint">{{ stats.interview_count ? `平均分 ${stats.interview_average_score} · 最近 ${stats.last_interview_score} 分` : '暂无面试记录' }}</div>
+            </div>
+            <div class="kpi">
+              <div class="kpi__label">平均掌握度</div>
+              <div class="kpi__value">{{ stats.average_mastery }}<span class="kpi__unit">分</span></div>
+              <div class="kpi__hint">按已采集知识点掌握度计算</div>
+            </div>
+          </div>
+          <div v-else class="panel stats-unavailable">学习统计暂不可用，请稍后刷新重试</div>
+
+          <!-- 保留已有掌握度概况 -->
+          <div class="kpi-grid kpi-grid--mastery">
             <div class="kpi">
               <div class="kpi__label">已跟踪知识点</div>
               <div class="kpi__value">
@@ -187,19 +224,21 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, reactive, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { studentApi } from '../../api/student'
 import { courseApi } from '../../api/course'
 import SkeletonCard from '../../components/SkeletonCard.vue'
 import CountUp from '../../components/CountUp.vue'
 
+const route = useRoute()
 const router = useRouter()
 const courses = ref([])
 const joinedIds = ref([])
 const courseId = ref(null)
 const progress = ref(null)
+const stats = ref(null)
 const overview = ref(null)
 const recommendations = ref([])
 const loading = ref(false)
@@ -220,17 +259,30 @@ onMounted(async () => {
     courses.value = Array.isArray(data) ? data : []
     joinedIds.value = Array.isArray(mine) ? mine.map((c) => c.id) : []
     if (courses.value.length) {
-      // 优先落到「我的课程」中的第一门，其次退回课程列表第一门
+      // 优先使用路由指定课程，其次落到「我的课程」第一门
+      const requestedId = Number(route.query.course_id)
+      const requestedCourse = courses.value.find((course) => course.id === requestedId)
       const preferred = Array.isArray(mine) && mine.length ? mine[0].id : null
-      const target = courses.value.find((c) => c.id === preferred) || courses.value[0]
+      const target = requestedCourse || courses.value.find((c) => c.id === preferred) || courses.value[0]
       courseId.value = target.id
       if (joined.value) load()
     }
   } catch { /* 拦截器已提示 */ }
 })
 
+watch(() => route.query.course_id, (value) => {
+  const requestedId = Number(value)
+  if (!requestedId || requestedId === courseId.value) return
+  if (!courses.value.some((course) => course.id === requestedId)) return
+  courseId.value = requestedId
+  onCourseChange()
+})
+
 function onCourseChange() {
   progress.value = null
+  stats.value = null
+  overview.value = null
+  recommendations.value = []
   if (joined.value) load()
 }
 
@@ -244,18 +296,27 @@ async function load() {
   if (!courseId.value) return
   loading.value = true
   try {
-    const [progressRes, overviewRes, recRes] = await Promise.allSettled([
+    const [progressRes, statsRes, overviewRes, recRes] = await Promise.allSettled([
       studentApi.progress(courseId.value),
+      studentApi.learningStats({ courseId: courseId.value }),
       studentApi.learningOverview(courseId.value),
       studentApi.recommendations(courseId.value, 8),
     ])
     if (progressRes.status === 'fulfilled') progress.value = progressRes.value
+    stats.value = statsRes.status === 'fulfilled' ? statsRes.value : null
     if (overviewRes.status === 'fulfilled') overview.value = overviewRes.value
     recommendations.value = recRes.status === 'fulfilled' ? (recRes.value.items || []) : []
   } finally {
     loading.value = false
   }
 }
+
+const taskTotal = computed(() => (stats.value?.assignment_total || 0) + (stats.value?.exam_total || 0))
+const taskSubmitted = computed(() => (stats.value?.assignment_submitted || 0) + (stats.value?.exam_submitted || 0))
+const taskCompletionRate = computed(() => {
+  if (!taskTotal.value) return 0
+  return Math.round((1000 * taskSubmitted.value) / taskTotal.value) / 10
+})
 
 const summary = computed(() => overview.value?.summary || {
   weak_points: 0,
@@ -276,9 +337,21 @@ function formatTime(t) {
 }
 
 function goRecommendation(item) {
-  if (item.type === 'exam') return router.push('/student/exams')
-  if (item.type === 'assignment') return router.push('/student/assignments')
-  if (item.type === 'review') return router.push('/student/review')
+  if (item.type === 'exam') {
+    return router.push({ name: 'student-exam-work', params: { id: item.target_id } })
+  }
+  if (item.type === 'assignment') {
+    return router.push({ name: 'student-assignment-work', params: { id: item.target_id } })
+  }
+  if (item.type === 'review') {
+    return router.push({
+      name: 'student-review',
+      query: {
+        course_id: item.course_id || courseId.value,
+        ...(item.target_id ? { wrong_question_id: item.target_id } : {}),
+      },
+    })
+  }
   if (item.type === 'practice' && item.target_id) {
     openPractice({ kp_id: item.target_id, kp_name: item.title.split(':').pop() })
   }
@@ -315,7 +388,7 @@ function levelLabel(level) {
   return '薄弱'
 }
 function goInterview() {
-  router.push('/student/interview')
+  router.push({ name: 'student-interview', query: { course_id: courseId.value } })
 }
 
 function openPractice(m) {

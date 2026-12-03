@@ -24,6 +24,13 @@ class DraftGenerateRequest(BaseModel):
     types: List[QuestionType] = ["single", "multiple", "judge"]
 
 
+class QuestionImportRequest(BaseModel):
+    """题库多格式导入落库请求(预览确认后的标准化题目)"""
+    course_id: int
+    kp_id: Optional[int] = None
+    items: List[Dict] = Field(..., min_length=1, max_length=500)
+
+
 class DraftAdoptRequest(BaseModel):
     indices: List[int] = []
     adopt_all: bool = False

@@ -239,6 +239,53 @@ def test_student_visibility_and_autograding(db):
     assert results["items"][0]["student_name"] == "小明"
 
 
+def test_exam_cannot_start_before_start_at(db):
+    exam, _, _ = _make_exam(db, start_at=datetime.utcnow() + timedelta(hours=1))
+    student = db.get(User, 3)
+
+    detail = get_my_exam(exam["id"], student, db)
+    assert detail["can_start"] is False
+
+    with pytest.raises(HTTPException) as exc:
+        start_exam(exam["id"], student, db)
+    assert exc.value.status_code == 403
+    assert "尚未开始" in exc.value.detail
+
+
+def test_questions_released_only_after_exam_session(db):
+    exam, _, _ = _make_exam(db, description="请独立作答")
+    student = db.get(User, 3)
+
+    before = get_my_exam(exam["id"], student, db)
+    assert before["description"] == "请独立作答"
+    assert before["can_start"] is True
+    assert before["questions"] == []
+    assert before["results"] == []
+
+    start_exam(exam["id"], student, db)
+    started = get_my_exam(exam["id"], student, db)
+    assert len(started["questions"]) == 2
+    assert all("answer" not in q and "analysis" not in q for q in started["questions"])
+
+
+def test_submitted_exam_is_read_only_and_keeps_reveal_policy(db):
+    exam, single, multi = _make_exam(db)
+    student = db.get(User, 3)
+    start_exam(exam["id"], student, db)
+    submit_exam(exam["id"], ExamSubmit(answers={
+        str(single["id"]): "A", str(multi["id"]): "A,B",
+    }), student, db)
+
+    detail = get_my_exam(exam["id"], student, db)
+    assert detail["my_record"]["score"] == 15
+    assert len(detail["questions"]) == 2
+    assert [item["my_answer"] for item in detail["results"]] == ["A", "A,B"]
+    assert all("answer" not in q and "analysis" not in q for q in detail["questions"])
+    with pytest.raises(HTTPException) as exc:
+        start_exam(exam["id"], student, db)
+    assert exc.value.status_code == 400
+
+
 def test_multiple_partial_credit_rules(db):
     """多选无错选按比例给分,有错选则零分,全对才计入正确题数"""
     partial = _make_question(db, type="multiple", stem="部分正确", options=[

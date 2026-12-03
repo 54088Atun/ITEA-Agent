@@ -245,13 +245,18 @@ TOOL_SCHEMAS = [
                         "class.member_role", "class.member_remove",
                         "assignment.create", "assignment.confirm_score",
                         "assignment.submit", "question.create",
-                        "exam.publish", "exam.close",
+                        "exam.create", "exam.publish", "exam.close",
                     ],
                     "description": "要执行的写操作",
                 },
                 "params": {
                     "type": "object",
-                    "description": "操作参数,如课程名/班级ID/作业标题/分数等",
+                    "description": (
+                        "操作参数,如课程名/班级ID/作业标题/分数等。"
+                        "exam.create 需要 course_id、title,可选 class_id、duration_minutes、"
+                        "due_days、publish、per_score、question_ids 或 questions"
+                        "(每项含 type/stem/options/answer/analysis/difficulty/score)"
+                    ),
                 },
                 "summary": {
                     "type": "string",

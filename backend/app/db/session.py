@@ -33,6 +33,7 @@ def init_db():
     )
     Base.metadata.create_all(bind=engine)
     _migrate_exam_record_columns()
+    _seed_class_courses()
     _seed_legacy_enrollments()
     _seed_feature_configs()
 
@@ -183,6 +184,45 @@ def _merge_duplicate_review_plans_mysql(conn) -> None:
         "CREATE UNIQUE INDEX uq_review_plan_slot "
         "ON review_plans (wrong_question_id, next_review_at)"
     ))
+
+
+def _seed_class_courses():
+    """幂等回填主课程与既有班级选课关系到一班多课关联表"""
+    from app.models.classroom import ClassCourse, Classroom, CourseEnrollment
+
+    db = SessionLocal()
+    try:
+        pairs = {
+            (class_id, course_id)
+            for class_id, course_id in db.query(Classroom.id, Classroom.course_id).all()
+            if course_id is not None
+        }
+        existing = {
+            (class_id, course_id)
+            for class_id, course_id in db.query(
+                ClassCourse.class_id, ClassCourse.course_id,
+            ).all()
+        }
+        # 历史选课只在关联表首次迁移时回填；以后重启不能恢复教师已解绑的课程
+        if not existing:
+            pairs.update(
+                (class_id, course_id)
+                for class_id, course_id in db.query(
+                    CourseEnrollment.class_id, CourseEnrollment.course_id,
+                ).filter(
+                    CourseEnrollment.source == "class",
+                    CourseEnrollment.class_id.isnot(None),
+                ).all()
+            )
+        missing = sorted(pairs - existing)
+        for class_id, course_id in missing:
+            db.add(ClassCourse(class_id=class_id, course_id=course_id))
+        if missing:
+            db.commit()
+    except Exception:  # 回填失败不阻断启动
+        db.rollback()
+    finally:
+        db.close()
 
 
 def _seed_legacy_enrollments():

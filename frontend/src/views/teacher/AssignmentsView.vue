@@ -128,9 +128,35 @@
           </el-select>
         </el-form-item>
         <el-form-item label="所属课程" prop="course_id">
-          <el-select v-model="form.course_id" filterable placeholder="必选，作业必须绑定课程" style="width: 100%">
+          <el-select v-model="form.course_id" filterable placeholder="必选，作业必须绑定课程" style="width: 100%" @change="onCourseChange">
             <el-option v-for="c in courses" :key="c.id" :label="c.name" :value="c.id" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="题库组题">
+          <div class="pick">
+            <div class="pick__head">
+              <el-button size="small" :disabled="!form.course_id" @click="openPicker">
+                从题库选题
+              </el-button>
+              <span class="hint">
+                已选 {{ selectedQuestions.length }} 道；不选题则为文本作业
+              </span>
+            </div>
+            <el-table v-if="selectedQuestions.length" :data="selectedQuestions" size="small">
+              <el-table-column label="题型" width="70">
+                <template #default="{ row }">{{ typeLabel(row.type) }}</template>
+              </el-table-column>
+              <el-table-column prop="stem" label="题干" min-width="240" show-overflow-tooltip />
+              <el-table-column label="分值" width="80">
+                <template #default="{ row }">{{ row.score }} 分</template>
+              </el-table-column>
+              <el-table-column label="操作" width="70">
+                <template #default="{ row }">
+                  <el-button link type="danger" @click="removeSelectedQuestion(row.id)">移除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
         </el-form-item>
         <el-form-item label="作业要求">
           <el-input v-model="form.description" type="textarea" :rows="3" placeholder="学生可见的题干与要求" />
@@ -160,6 +186,35 @@
       </template>
     </el-dialog>
 
+    <!-- 从题库选题 -->
+    <el-dialog v-model="pickerVisible" title="从题库选择题目" width="820px">
+      <div class="picker-bar">
+        <span>每题分值</span>
+        <el-input-number v-model="questionScore" :min="1" :max="100" size="small" />
+        <span class="hint">已选 {{ pickerSelection.length }} 道</span>
+      </div>
+      <el-table
+        ref="pickerTableRef"
+        v-loading="pickerLoading"
+        :data="courseQuestions"
+        size="small"
+        row-key="id"
+        max-height="420"
+        @selection-change="onPickerSelection"
+      >
+        <el-table-column type="selection" width="46" />
+        <el-table-column label="题型" width="70">
+          <template #default="{ row }">{{ typeLabel(row.type) }}</template>
+        </el-table-column>
+        <el-table-column prop="stem" label="题干" min-width="360" show-overflow-tooltip />
+        <el-table-column prop="difficulty" label="难度" width="70" />
+      </el-table>
+      <template #footer>
+        <el-button @click="pickerVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmPicker">确定选择</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 提交情况 -->
     <el-drawer v-model="drawerVisible" :title="`提交情况 · ${current?.title || ''}`" size="760px">
       <div v-loading="detailLoading" class="drawer-body">
@@ -167,11 +222,30 @@
           <span>截止：{{ formatTime(detail.due_at) }}</span>
           <span>提交 {{ detail.submission_count }} 份 / 待确认 {{ detail.pending_count }} 份</span>
         </div>
+        <div v-if="detail?.questions?.length" class="detail-questions">
+          <h4>题库题目（共 {{ detail.questions.length }} 道）</h4>
+          <div v-for="(q, index) in detail.questions" :key="q.id" class="detail-question">
+            <div class="detail-question__stem">
+              {{ index + 1 }}. [{{ typeLabel(q.type) }}] {{ q.stem }}（{{ q.score }} 分）
+            </div>
+            <div v-if="q.options?.length" class="detail-question__options">
+              <span v-for="op in q.options" :key="op.key">{{ op.key }}. {{ op.text }}</span>
+            </div>
+            <div class="detail-question__answer">答案：{{ q.answer }}</div>
+          </div>
+        </div>
         <el-table :data="detail?.submissions || []" size="small">
           <el-table-column prop="student_name" label="学生" width="110" />
           <el-table-column label="提交内容" min-width="180">
             <template #default="{ row }">
-              <div class="answer">{{ row.content }}</div>
+              <div v-if="Object.keys(row.answers || {}).length" class="answer">
+                <div v-for="(ans, qid) in row.answers" :key="qid">
+                  第 {{ questionNo(qid) }} 题：{{ ans.answer || '未作答' }}
+                  <span v-if="row.confirmed" class="dim">（{{ ans.awarded_score }} 分）</span>
+                </div>
+                <div v-if="row.content" class="dim">{{ row.content }}</div>
+              </div>
+              <div v-else class="answer">{{ row.content || '—' }}</div>
             </template>
           </el-table-column>
           <el-table-column label="AI 建议" width="150">
@@ -224,10 +298,11 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi } from '../../api/teacher'
+import { examApi } from '../../api/exams'
 import { classroomApi } from '../../api/classroom'
 import SkeletonTable from '../../components/SkeletonTable.vue'
 import StateBlock from '../../components/StateBlock.vue'
@@ -257,6 +332,15 @@ const rules = {
   title: [{ required: true, message: '请输入标题', trigger: 'blur' }],
   course_id: [{ required: true, message: '请选择课程', trigger: 'change' }],
 }
+
+// 题库组题
+const selectedQuestions = ref([])
+const pickerVisible = ref(false)
+const pickerLoading = ref(false)
+const courseQuestions = ref([])
+const pickerSelection = ref([])
+const pickerTableRef = ref()
+const questionScore = ref(5)
 
 const drawerVisible = ref(false)
 const detailLoading = ref(false)
@@ -321,7 +405,69 @@ function openCreate() {
     kind: 'homework', title: '', course_id: null, class_id: null,
     description: '', reference_answer: '', due_days: 7, allow_late: false, publish: true,
   })
+  selectedQuestions.value = []
+  questionScore.value = 5
   createVisible.value = true
+}
+
+async function onCourseChange(courseId) {
+  form.class_id = null
+  selectedQuestions.value = []
+  if (!courseId) return
+  await loadCourseQuestions(courseId)
+}
+
+async function loadCourseQuestions(courseId) {
+  pickerLoading.value = true
+  try {
+    const rows = await examApi.questions(courseId, { limit: 200 })
+    courseQuestions.value = Array.isArray(rows) ? rows : []
+  } catch {
+    courseQuestions.value = []
+  } finally {
+    pickerLoading.value = false
+  }
+}
+
+async function openPicker() {
+  if (!form.course_id) return ElMessage.warning('请先选择课程')
+  pickerSelection.value = []
+  if (!courseQuestions.value.length) await loadCourseQuestions(form.course_id)
+  pickerVisible.value = true
+  await nextTick()
+  const selectedIds = new Set(selectedQuestions.value.map((q) => q.id))
+  courseQuestions.value.forEach((row) => {
+    pickerTableRef.value?.toggleRowSelection(row, selectedIds.has(row.id))
+  })
+}
+
+function onPickerSelection(rows) {
+  pickerSelection.value = rows
+}
+
+function confirmPicker() {
+  selectedQuestions.value = pickerSelection.value.map((row) => ({
+    id: row.id,
+    type: row.type,
+    stem: row.stem,
+    score: questionScore.value,
+  }))
+  pickerVisible.value = false
+}
+
+function removeSelectedQuestion(id) {
+  selectedQuestions.value = selectedQuestions.value.filter((q) => q.id !== id)
+}
+
+function typeLabel(type) {
+  return { single: '单选', multiple: '多选', judge: '判断', short: '简答' }[type] || type
+}
+
+function questionNo(questionId) {
+  const index = (detail.value?.questions || []).findIndex(
+    (q) => String(q.id) === String(questionId),
+  )
+  return index >= 0 ? index + 1 : '—'
 }
 
 async function submitCreate() {
@@ -342,6 +488,10 @@ async function submitCreate() {
       due_days: form.due_days || null,
       allow_late: form.allow_late,
       publish: form.publish,
+      questions: selectedQuestions.value.map((q) => ({
+        question_id: q.id,
+        score: q.score,
+      })),
     })
     ElMessage.success(form.publish ? '已发布' : '已存为草稿')
     createVisible.value = false
@@ -551,4 +701,14 @@ async function submitConfirm() {
 .ai-note { font-size: var(--fs-xs); color: var(--text-secondary); margin-top: 2px; }
 .confirm-hint { margin-top: var(--sp-2); font-size: var(--fs-xs); color: var(--text-secondary); }
 .unit { margin-left: var(--sp-2); font-size: var(--fs-xs); color: var(--text-secondary); }
+.pick { width: 100%; }
+.pick__head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.picker-bar { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.detail-questions { border: 1px solid var(--border); border-radius: var(--radius-md, 6px); padding: var(--sp-3); }
+.detail-questions h4 { margin: 0 0 var(--sp-2); font-size: var(--fs-sm); }
+.detail-question { padding: var(--sp-2) 0; border-top: 1px dashed var(--border); font-size: var(--fs-xs); }
+.detail-question:first-of-type { border-top: none; }
+.detail-question__stem { color: var(--text-primary); }
+.detail-question__options { display: flex; flex-wrap: wrap; gap: var(--sp-3); color: var(--text-secondary); margin-top: 2px; }
+.detail-question__answer { color: var(--text-secondary); margin-top: 2px; }
 </style>

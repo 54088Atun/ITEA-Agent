@@ -266,33 +266,102 @@
     </el-dialog>
 
     <!-- 批量导入 -->
-    <el-dialog v-model="importVisible" title="批量导入题目" width="640px">
-      <el-alert
-        type="info" :closable="false" show-icon
-        title="粘贴 JSON 数组或选择 .json 文件；每题需包含 type、stem、answer，options 仅选择题需要。"
-      />
-      <div class="import-toolbar">
-        <el-button size="small" @click="pickImportFile">
-          <el-icon><FolderOpened /></el-icon> 选择 JSON 文件
-        </el-button>
-        <input
-          ref="importFile"
-          type="file"
-          accept=".json,application/json"
-          hidden
-          @change="onImportFile"
-        />
-        <span class="hint">格式示例：type 取 single / multiple / judge / short</span>
-      </div>
-      <el-input
-        v-model="importText"
-        type="textarea"
-        :rows="10"
-        placeholder='[{"type":"single","stem":"题干","options":[{"key":"A","text":"选项"}],"answer":"A","analysis":"解析","difficulty":3}]'
-      />
+    <el-dialog v-model="importVisible" title="批量导入题目" width="760px">
+      <el-tabs v-model="importMode">
+        <el-tab-pane label="文件导入" name="file">
+          <el-alert
+            type="info" :closable="false" show-icon
+            title="支持 txt / md / docx / xlsx / 图片。文档按题目模板解析，Excel 按表头列解析，图片先识图再解析。"
+          />
+          <div class="import-toolbar">
+            <el-button size="small" :loading="importing" @click="pickImportFile">
+              <el-icon><FolderOpened /></el-icon> 选择文件
+            </el-button>
+            <input
+              ref="importFile"
+              type="file"
+              accept=".txt,.md,.docx,.xlsx,.xlsm,.json,.png,.jpg,.jpeg,.webp"
+              hidden
+              @change="onImportFile"
+            />
+            <span class="hint">{{ importFileName || '尚未选择文件' }}</span>
+          </div>
+          <el-collapse class="import-help">
+            <el-collapse-item title="查看题目模板（txt / docx 通用）" name="tpl">
+              <pre class="import-tpl">[单选] 等价类划分中，哪项属于无效等价类？
+A. 邮箱为空
+B. 邮箱格式正确
+C. 密码符合长度要求
+D. 正常登录
+答案：A
+解析：邮箱为空不满足输入规则
+难度：2
+
+[判断] 边界值分析只需测试边界上的值。
+答案：错误
+
+[多选] 下列哪些属于黑盒测试？
+A. 等价类划分
+B. 边界值分析
+C. 语句覆盖
+答案：A,B</pre>
+              <p class="hint">Excel 表头：题型 / 题干 / A / B / C / D / 答案 / 解析 / 难度。</p>
+            </el-collapse-item>
+          </el-collapse>
+          <div v-if="importPreview.errors.length" class="import-errors">
+            <p class="hint">以下 {{ importPreview.errors.length }} 条未通过校验：</p>
+            <el-table :data="importPreview.errors" size="small" max-height="180">
+              <el-table-column prop="line" label="行号" width="70" />
+              <el-table-column prop="message" label="原因" min-width="160" />
+              <el-table-column prop="raw" label="原始内容" min-width="220" />
+            </el-table>
+          </div>
+          <div v-if="importPreview.items.length">
+            <p class="hint">
+              可导入 {{ importPreview.items.length }} 道题（共解析
+              {{ importPreview.summary.total }} 条）
+            </p>
+            <el-table :data="importPreview.items" size="small" max-height="240">
+              <el-table-column prop="type" label="题型" width="80">
+                <template #default="{ row }">{{ typeLabel(row.type) }}</template>
+              </el-table-column>
+              <el-table-column prop="stem" label="题干" min-width="260" show-overflow-tooltip />
+              <el-table-column prop="answer" label="答案" width="100" />
+            </el-table>
+          </div>
+        </el-tab-pane>
+        <el-tab-pane label="JSON 粘贴" name="json">
+          <el-alert
+            type="info" :closable="false" show-icon
+            title="每题需包含 type、stem、answer，options 仅选择题需要。"
+          />
+          <el-input
+            v-model="importText"
+            type="textarea"
+            :rows="10"
+            placeholder='[{"type":"single","stem":"题干","options":[{"key":"A","text":"选项"}],"answer":"A","analysis":"解析","difficulty":3}]'
+          />
+        </el-tab-pane>
+      </el-tabs>
       <template #footer>
         <el-button @click="importVisible = false">取消</el-button>
-        <el-button type="primary" :loading="importing" @click="submitImport">开始导入</el-button>
+        <el-button
+          v-if="importMode === 'file'"
+          type="primary"
+          :loading="importing"
+          :disabled="!importPreview.items.length"
+          @click="confirmFileImport"
+        >
+          导入 {{ importPreview.items.length }} 道题
+        </el-button>
+        <el-button
+          v-else
+          type="primary"
+          :loading="importing"
+          @click="submitImport"
+        >
+          开始导入
+        </el-button>
       </template>
     </el-dialog>
 
@@ -604,8 +673,11 @@ const errorDrafts = ref(false)
 // 批量导入
 const importVisible = ref(false)
 const importText = ref('')
+const importMode = ref('file')
 const importing = ref(false)
 const importFile = ref(null)
+const importFileName = ref('')
+const importPreview = ref({ items: [], errors: [], summary: { total: 0 } })
 
 const questionVisible = ref(false)
 const savingQuestion = ref(false)
@@ -940,6 +1012,9 @@ async function discardDraftRow(row) {
 
 function openImport() {
   importText.value = ''
+  importMode.value = 'file'
+  importFileName.value = ''
+  importPreview.value = { items: [], errors: [], summary: { total: 0 } }
   importVisible.value = true
 }
 
@@ -947,15 +1022,50 @@ function pickImportFile() {
   importFile.value?.click()
 }
 
+async function previewImportFile(file) {
+  importing.value = true
+  try {
+    importPreview.value = await examApi.previewQuestionImport(courseId.value, file)
+  } catch {
+    importPreview.value = { items: [], errors: [], summary: { total: 0 } }
+  } finally {
+    importing.value = false
+  }
+}
+
 async function onImportFile(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
+  importFileName.value = file.name
+  if (/\.json$/i.test(file.name)) {
+    importMode.value = 'json'
+    try {
+      // 兼容 Windows 记事本保存的 BOM 头
+      importText.value = (await file.text()).replace(/^\uFEFF/, '')
+    } catch {
+      ElMessage.warning('文件读取失败，请重试')
+    }
+    return
+  }
+  await previewImportFile(file)
+}
+
+async function confirmFileImport() {
+  if (!importPreview.value.items.length) return
+  importing.value = true
   try {
-    // 兼容 Windows 记事本保存的 BOM 头
-    importText.value = (await file.text()).replace(/^\uFEFF/, '')
-  } catch {
-    ElMessage.warning('文件读取失败，请重试')
+    const result = await examApi.importQuestions(
+      courseId.value,
+      importPreview.value.items,
+      null,
+    )
+    ElMessage.success(`已导入 ${result.created || importPreview.value.items.length} 道题目`)
+    importVisible.value = false
+    importPreview.value = { items: [], errors: [], summary: { total: 0 } }
+    loadQuestions()
+  } catch { /* 拦截器已提示 */ } finally {
+    importing.value = false
   }
 }
 
@@ -970,7 +1080,7 @@ async function submitImport() {
     return ElMessage.warning('请提供非空的 JSON 数组')
   }
   const types = ['single', 'multiple', 'judge', 'short']
-  const payloads = []
+  const items = []
   for (let i = 0; i < list.length; i++) {
     const item = list[i]
     if (!item || typeof item !== 'object') {
@@ -979,8 +1089,7 @@ async function submitImport() {
     if (!String(item.stem || '').trim() || !String(item.answer || '').trim()) {
       return ElMessage.warning(`第 ${i + 1} 项缺少题干或答案`)
     }
-    payloads.push({
-      course_id: courseId.value,
+    items.push({
       type: types.includes(item.type) ? item.type : 'single',
       stem: String(item.stem).trim(),
       options: Array.isArray(item.options)
@@ -994,21 +1103,14 @@ async function submitImport() {
     })
   }
   importing.value = true
-  let ok = 0
-  for (const payload of payloads) {
-    try {
-      await examApi.createQuestion(payload)
-      ok++
-    } catch { /* 单条失败不中断 */ }
+  try {
+    const result = await examApi.importQuestions(courseId.value, items, null)
+    ElMessage.success(`已导入 ${result.created || items.length} 道题目`)
+    importVisible.value = false
+    loadQuestions()
+  } catch { /* 拦截器已提示 */ } finally {
+    importing.value = false
   }
-  importing.value = false
-  if (ok === payloads.length) {
-    ElMessage.success(`已导入 ${ok} 道题目`)
-  } else {
-    ElMessage.warning(`导入成功 ${ok} 道，失败 ${payloads.length - ok} 道`)
-  }
-  importVisible.value = false
-  loadQuestions()
 }
 
 // ---------- 考试科目/考核项建议 ----------
@@ -1241,6 +1343,17 @@ async function confirmGrade() {
   gap: var(--sp-3);
   margin: var(--sp-3) 0;
 }
+.import-help { margin-bottom: var(--sp-3); }
+.import-tpl {
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-3);
+  background: var(--fill-2, #f5f7fa);
+  border-radius: var(--radius-sm, 4px);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.import-errors { margin-bottom: var(--sp-3); }
 .dim { color: var(--text-placeholder); }
 .drafts { max-height: 420px; overflow: auto; }
 .draft-item { padding: var(--sp-2) 0; border-bottom: 1px dashed var(--border); }

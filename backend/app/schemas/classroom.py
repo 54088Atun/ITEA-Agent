@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 class ClassCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     course_id: Optional[int] = None
+    course_ids: Optional[List[int]] = None
     semester: Optional[str] = Field(None, max_length=20)
     description: Optional[str] = None
     invite_max_uses: int = Field(50, ge=1, le=1000)
@@ -18,6 +19,7 @@ class ClassCreate(BaseModel):
 class ClassUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     course_id: Optional[int] = None
+    course_ids: Optional[List[int]] = None
     semester: Optional[str] = Field(None, max_length=20)
     description: Optional[str] = None
     status: Optional[str] = Field(None, pattern="^(active|archived)$")
@@ -30,6 +32,7 @@ class ClassOut(BaseModel):
     teacher_name: Optional[str] = None
     course_id: Optional[int] = None
     course_name: Optional[str] = None
+    course_ids: List[int] = Field(default_factory=list)
     name: str
     semester: Optional[str] = None
     description: Optional[str] = None
@@ -91,6 +94,26 @@ class AnnouncementOut(BaseModel):
     author_name: Optional[str] = None
     content: str
     created_at: Optional[datetime] = None
+
+
+class StudentClassCourseOut(BaseModel):
+    id: int
+    name: str
+    code: str
+    semester: Optional[str] = None
+    teacher_name: Optional[str] = None
+
+
+class StudentClassDetailOut(BaseModel):
+    id: int
+    name: str
+    semester: Optional[str] = None
+    description: Optional[str] = None
+    my_role: Optional[str] = None
+    member_count: int = 0
+    teacher_name: Optional[str] = None
+    courses: List[StudentClassCourseOut] = Field(default_factory=list)
+    announcements: List[AnnouncementOut] = Field(default_factory=list)
 
 
 class JoinClassRequest(BaseModel):

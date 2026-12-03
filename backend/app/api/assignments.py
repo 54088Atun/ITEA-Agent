@@ -5,6 +5,7 @@
 - 学生仅能看到已发布且命中目标(班级成员 或 已选课程)的作业
 - 截止前不下发参考答案;AI 建议不写正式成绩,必须教师确认
 """
+import json
 import logging
 import uuid
 from datetime import datetime, timedelta
@@ -15,11 +16,14 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import require_student, require_teacher
 from app.db.session import get_db
-from app.models.assignment import Assignment, Submission
+from app.models.assignment import (
+    Assignment, AssignmentAnswer, AssignmentQuestion, Submission,
+)
 from app.models.classroom import (
     ClassAnnouncement, ClassMember, Classroom, CourseEnrollment,
 )
 from app.models.course import Course
+from app.models.question import Question
 from app.models.user import User
 from app.schemas.admin import BatchItemError, BatchResult
 from app.schemas.assignment import (
@@ -30,6 +34,7 @@ from app.schemas.assignment import (
 from app.services.feature_flags import is_enabled
 from app.services.grader import grade_submission
 from app.services.notifications import create_notification, notify_task_students
+from app.services.objective_grader import grade_objective
 from app.services.write_approval import authorize_write, record_executed
 
 logger = logging.getLogger(__name__)
@@ -113,6 +118,81 @@ def _due_passed(row: Assignment) -> bool:
     return bool(row.due_at and row.due_at < datetime.utcnow())
 
 
+OBJECTIVE_TYPES = {"single", "multiple", "judge"}
+
+
+def _assignment_question_rows(db: Session, assignment_id: int):
+    """返回 [(AssignmentQuestion, Question)],按 sort 排序"""
+    rows = (
+        db.query(AssignmentQuestion)
+        .filter(AssignmentQuestion.assignment_id == assignment_id)
+        .order_by(AssignmentQuestion.sort, AssignmentQuestion.id)
+        .all()
+    )
+    if not rows:
+        return []
+    question_ids = [row.question_id for row in rows]
+    questions = {
+        q.id: q for q in db.query(Question).filter(Question.id.in_(question_ids)).all()
+    }
+    return [(row, questions[row.question_id]) for row in rows if row.question_id in questions]
+
+
+def _question_payload(q: Question, row: AssignmentQuestion, with_answer: bool) -> dict:
+    data = {
+        "id": q.id,
+        "type": q.type,
+        "stem": q.stem,
+        "options": json.loads(q.options) if q.options else [],
+        "difficulty": q.difficulty,
+        "score": row.score,
+    }
+    if with_answer:
+        data["answer"] = q.answer
+        data["analysis"] = q.analysis
+    return data
+
+
+def _submission_answer_map(db: Session, submission_id: int) -> dict:
+    rows = db.query(AssignmentAnswer).filter(
+        AssignmentAnswer.submission_id == submission_id
+    ).all()
+    return {row.question_id: row for row in rows}
+
+
+def _auto_grade_answers(db: Session, assignment_id: int, sub: Submission) -> tuple:
+    """正式提交时对客观题判分,返回 (建议分, 评语)
+
+    建议分只按客观题满分折算;仅含简答题时返回 (None, 提示人工批改)。
+    """
+    pairs = _assignment_question_rows(db, assignment_id)
+    answers = _submission_answer_map(db, sub.id)
+    objective_total = 0
+    awarded_total = 0
+    has_objective = False
+    for row, question in pairs:
+        answer = answers.get(question.id)
+        given = answer.answer if answer else ""
+        if question.type in OBJECTIVE_TYPES:
+            has_objective = True
+            objective_total += row.score
+            awarded, ok = grade_objective(question, given, row.score)
+            if answer:
+                answer.awarded_score = awarded
+                answer.is_correct = ok
+            awarded_total += awarded
+        elif answer:
+            answer.awarded_score = 0
+            answer.is_correct = False
+    if not has_objective:
+        return None, "本作业仅含简答题，请教师人工批改"
+    suggestion = round(awarded_total / objective_total * 100) if objective_total else 0
+    return suggestion, (
+        f"客观题自动判分 {awarded_total}/{objective_total} 分；"
+        "文本与简答部分请教师复核"
+    )
+
+
 def _teacher_summary(row: Assignment, total: int, pending: int) -> dict:
     return {
         "id": row.id,
@@ -153,6 +233,30 @@ def create_assignment(
         if classroom.course_id and classroom.course_id != req.course_id:
             raise HTTPException(status_code=400, detail="所选班级不属于该课程")
 
+    question_items = list(req.questions or [])
+    question_ids = [item.question_id for item in question_items]
+    if len(set(question_ids)) != len(question_ids):
+        raise HTTPException(status_code=400, detail="同一道题不能重复加入作业")
+    question_map = {}
+    if question_ids:
+        rows = db.query(Question).filter(
+            Question.id.in_(question_ids),
+            Question.status == "active",
+        ).all()
+        question_map = {q.id: q for q in rows}
+        missing = [qid for qid in question_ids if qid not in question_map]
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"题目不存在或已归档: {missing[0]}",
+            )
+        for qid in question_ids:
+            question = question_map[qid]
+            if question.course_id != req.course_id:
+                raise HTTPException(status_code=400, detail="题目不属于该课程")
+            if teacher.role != "admin" and question.teacher_id != teacher.id:
+                raise HTTPException(status_code=403, detail="只能使用自己创建的题目")
+
     due_at = req.due_at
     if due_at is None and req.due_days:
         due_at = datetime.utcnow() + timedelta(days=req.due_days)
@@ -171,6 +275,13 @@ def create_assignment(
     )
     db.add(row)
     db.flush()
+    for index, item in enumerate(question_items):
+        db.add(AssignmentQuestion(
+            assignment_id=row.id,
+            question_id=item.question_id,
+            score=item.score,
+            sort=index,
+        ))
     if row.status == "published":
         notify_task_students(
             db, "assignment", row.id, row.title, row.course_id, row.class_id,
@@ -179,7 +290,9 @@ def create_assignment(
     db.commit()
     db.refresh(row)
     logger.info("作业发布: %s (teacher=%s)", row.title, teacher.id)
-    return _teacher_summary(row, 0, 0)
+    data = _teacher_summary(row, 0, 0)
+    data["question_count"] = len(question_items)
+    return data
 
 
 @router.get("/teacher/assignments")
@@ -191,6 +304,12 @@ def list_assignments(
     if teacher.role != "admin":
         query = query.filter(Assignment.teacher_id == teacher.id)
     rows = query.order_by(Assignment.id.desc()).limit(50).all()
+    question_counts = dict(
+        db.query(AssignmentQuestion.assignment_id, func.count(AssignmentQuestion.id))
+        .filter(AssignmentQuestion.assignment_id.in_([r.id for r in rows] or [0]))
+        .group_by(AssignmentQuestion.assignment_id)
+        .all()
+    )
     result = []
     for row in rows:
         total = db.query(func.count(Submission.id)).filter(
@@ -202,7 +321,9 @@ def list_assignments(
             Submission.status == "submitted",
             Submission.confirmed_at.is_(None),
         ).scalar() or 0
-        result.append(_teacher_summary(row, total, pending))
+        item = _teacher_summary(row, total, pending)
+        item["question_count"] = question_counts.get(row.id, 0)
+        result.append(item)
     return result
 
 
@@ -242,10 +363,27 @@ def get_assignment(
         }
         for sub, user in subs
     ]
+    answer_rows = db.query(AssignmentAnswer).filter(
+        AssignmentAnswer.submission_id.in_([s["id"] for s in submissions] or [0])
+    ).all()
+    answers_by_sub = {}
+    for answer in answer_rows:
+        answers_by_sub.setdefault(answer.submission_id, {})[str(answer.question_id)] = {
+            "answer": answer.answer,
+            "awarded_score": answer.awarded_score,
+            "is_correct": answer.is_correct,
+        }
+    for item in submissions:
+        item["answers"] = answers_by_sub.get(item["id"], {})
+
+    pairs = _assignment_question_rows(db, row.id)
     data = _teacher_summary(row, len(submissions), sum(
         1 for s in submissions if not s["confirmed"]
     ))
     data["reference_answer"] = row.reference_answer
+    data["questions"] = [
+        _question_payload(question, link, True) for link, question in pairs
+    ]
     data["submissions"] = submissions
     return data
 
@@ -329,23 +467,40 @@ async def ai_grade_submission(
         target_type="submission", target_id=sub.id,
         detail={"assignment_id": sub.assignment_id},
     )
-    result = await grade_submission(
-        assignment.title, assignment.description, sub.content,
-        assignment.reference_answer,
-    )
-    sub.ai_score = result["score"]
-    sub.ai_feedback = result["feedback"]
+    result = None
+    pairs = _assignment_question_rows(db, assignment.id)
+    text_answer = (sub.content or "").strip()
+    if pairs:
+        # 组题作业:客观题建议分已在提交时生成,AI 只补充文本作答点评
+        if text_answer:
+            result = await grade_submission(
+                assignment.title, assignment.description, text_answer,
+                assignment.reference_answer,
+            )
+            if sub.ai_score is None:
+                sub.ai_score = result["score"]
+            prefix = (sub.ai_feedback + "\n") if sub.ai_feedback else ""
+            sub.ai_feedback = f"{prefix}AI 文本点评：{result['feedback']}"
+        elif not sub.ai_feedback:
+            sub.ai_feedback = "客观题已自动判分，暂无文本作答可点评"
+    else:
+        result = await grade_submission(
+            assignment.title, assignment.description, text_answer,
+            assignment.reference_answer,
+        )
+        sub.ai_score = result["score"]
+        sub.ai_feedback = result["feedback"]
     sub.ai_graded_at = datetime.utcnow()
     record_executed(
         db, teacher, action, target_type="submission", target_id=sub.id,
-        detail={"ai_score": sub.ai_score, "source": result["source"]},
+        detail={"ai_score": sub.ai_score, "source": (result or {}).get("source", "objective")},
     )
     db.commit()
     return {
         "submission_id": sub.id,
         "ai_score": sub.ai_score,
         "ai_feedback": sub.ai_feedback,
-        "source": result["source"],
+        "source": (result or {}).get("source", "objective"),
         "confirmed": sub.confirmed_at is not None,
     }
 
@@ -361,12 +516,15 @@ def confirm_grade(
     sub = _owned_submission(db, submission_id, teacher)
     if sub.status != "submitted":
         raise HTTPException(status_code=400, detail="草稿不参与教师批改")
+    score = req.score if req.score is not None else sub.ai_score
+    if score is None:
+        raise HTTPException(status_code=400, detail="请填写分数，或先生成自动判分建议")
     action = authorize_write(
         db, teacher, "assignment.grade_confirm", confirmed=True,
         target_type="submission", target_id=sub.id,
-        detail={"assignment_id": sub.assignment_id, "score": req.score},
+        detail={"assignment_id": sub.assignment_id, "score": score},
     )
-    sub.score = req.score
+    sub.score = score
     sub.feedback = req.feedback if req.feedback is not None else sub.ai_feedback
     sub.confirmed_at = datetime.utcnow()
     sub.confirmed_by = teacher.id
@@ -616,6 +774,12 @@ def list_my_assignments(
             Submission.assignment_id.in_([r.id for r in rows] or [0]),
         ).all()
     }
+    question_counts = dict(
+        db.query(AssignmentQuestion.assignment_id, func.count(AssignmentQuestion.id))
+        .filter(AssignmentQuestion.assignment_id.in_([r.id for r in rows] or [0]))
+        .group_by(AssignmentQuestion.assignment_id)
+        .all()
+    )
     result = []
     for row in rows:
         sub = subs.get(row.id)
@@ -630,6 +794,7 @@ def list_my_assignments(
             "due_at": row.due_at,
             "allow_late": row.allow_late,
             "created_at": row.created_at,
+            "question_count": question_counts.get(row.id, 0),
             "state": _student_submission_state(sub, _due_passed(row)),
             "score": sub.score if sub and sub.confirmed_at else None,
         })
@@ -650,7 +815,19 @@ def get_my_assignment(
     ).first()
     due_passed = _due_passed(row)
     my_submission = None
+    pairs = _assignment_question_rows(db, row.id)
     if sub:
+        answer_map = _submission_answer_map(db, sub.id)
+        my_answers = {}
+        for link, question in pairs:
+            answer = answer_map.get(question.id)
+            if answer is None:
+                continue
+            item = {"answer": answer.answer}
+            if sub.confirmed_at is not None:
+                item["awarded_score"] = answer.awarded_score
+                item["is_correct"] = answer.is_correct
+            my_answers[str(question.id)] = item
         my_submission = {
             "id": sub.id,
             "content": sub.content,
@@ -660,6 +837,7 @@ def get_my_assignment(
             "confirmed": sub.confirmed_at is not None,
             "score": sub.score if sub.confirmed_at else None,
             "feedback": sub.feedback if sub.confirmed_at else None,
+            "answers": my_answers,
         }
     return {
         "id": row.id,
@@ -672,6 +850,10 @@ def get_my_assignment(
         "status": row.status,
         "due_passed": due_passed,
         "reference_answer": row.reference_answer if due_passed else None,
+        "questions": [
+            _question_payload(question, link, due_passed)
+            for link, question in pairs
+        ],
         "state": _student_submission_state(sub, due_passed),
         "my_submission": my_submission,
     }
@@ -701,16 +883,31 @@ def submit_assignment(
     if sub and sub.status == "submitted" and req.draft:
         raise HTTPException(status_code=400, detail="正式提交后不能回退为草稿")
 
+    pairs = _assignment_question_rows(db, row.id)
+    allowed_ids = {question.id for _, question in pairs}
+    normalized_answers = {}
+    for raw_id, value in (req.answers or {}).items():
+        try:
+            question_id = int(raw_id)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="题目编号不合法")
+        if question_id not in allowed_ids:
+            raise HTTPException(status_code=400, detail="作答包含不属于该作业的题目")
+        normalized_answers[question_id] = str(value or "").strip()[:5000]
+    if req.answers and not allowed_ids:
+        raise HTTPException(status_code=400, detail="该作业未配置题目，请直接填写文本作答")
+
+    content = (req.content or "").strip()
     if sub is None:
         sub = Submission(
             assignment_id=row.id,
             student_id=student.id,
-            content=req.content.strip(),
+            content=content,
             attachment_url=req.attachment_url,
         )
         db.add(sub)
     else:
-        sub.content = req.content.strip()
+        sub.content = content
         sub.attachment_url = req.attachment_url
         # 内容变更后,旧的 AI 建议失效
         sub.ai_score = None
@@ -718,6 +915,31 @@ def submit_assignment(
         sub.ai_graded_at = None
     sub.status = "draft" if req.draft else "submitted"
     sub.submitted_at = None if req.draft else datetime.utcnow()
+    db.flush()
+
+    if pairs:
+        existing = _submission_answer_map(db, sub.id)
+        for question_id in allowed_ids:
+            answer = existing.get(question_id)
+            if answer is None:
+                answer = AssignmentAnswer(
+                    submission_id=sub.id,
+                    question_id=question_id,
+                    answer="",
+                )
+                db.add(answer)
+            answer.answer = normalized_answers.get(question_id, "")
+        db.flush()
+        if req.draft:
+            sub.ai_score = None
+            sub.ai_feedback = None
+            sub.ai_graded_at = None
+        else:
+            suggestion, feedback = _auto_grade_answers(db, row.id, sub)
+            sub.ai_score = suggestion
+            sub.ai_feedback = feedback
+            sub.ai_graded_at = datetime.utcnow()
+
     db.commit()
     db.refresh(sub)
     return {

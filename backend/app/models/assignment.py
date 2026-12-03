@@ -71,3 +71,42 @@ class Submission(Base):
     confirmed_by = Column(BigInteger, ForeignKey("users.id"), comment="确认教师")
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class AssignmentQuestion(Base):
+    """作业题库组题:一道作业可绑定多道题库题目"""
+    __tablename__ = "assignment_questions"
+    __table_args__ = (
+        UniqueConstraint("assignment_id", "question_id", name="uq_assignment_question"),
+    )
+
+    id = Column(BigIntPK, primary_key=True, autoincrement=True)
+    assignment_id = Column(
+        BigInteger, ForeignKey("assignments.id"), nullable=False, index=True,
+    )
+    question_id = Column(
+        BigInteger, ForeignKey("questions.id"), nullable=False, index=True,
+    )
+    score = Column(Integer, nullable=False, default=5, server_default="5")
+    sort = Column(Integer, nullable=False, default=0, server_default="0")
+
+
+class AssignmentAnswer(Base):
+    """学生逐题作答与客观题判分结果"""
+    __tablename__ = "assignment_answers"
+    __table_args__ = (
+        UniqueConstraint("submission_id", "question_id", name="uq_assignment_answer"),
+    )
+
+    id = Column(BigIntPK, primary_key=True, autoincrement=True)
+    submission_id = Column(
+        BigInteger, ForeignKey("submissions.id"), nullable=False, index=True,
+    )
+    question_id = Column(
+        BigInteger, ForeignKey("questions.id"), nullable=False, index=True,
+    )
+    answer = Column(Text, nullable=False, default="", comment="学生作答原文")
+    awarded_score = Column(Integer, nullable=False, default=0, server_default="0")
+    is_correct = Column(
+        Boolean, nullable=False, default=False, server_default="0",
+    )

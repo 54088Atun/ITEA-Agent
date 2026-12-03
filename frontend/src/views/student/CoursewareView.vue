@@ -21,10 +21,17 @@
     <div v-if="loadingCourses" class="panel">
       <SkeletonTable :rows="4" :cols="4" />
     </div>
+    <StateBlock
+      v-else-if="coursesError"
+      state="error"
+      title="课程列表加载失败"
+      action-label="重新加载"
+      @retry="loadCourses"
+    />
     <StateBlock v-else-if="!courses.length" state="empty" title="还没有可查看的课程" hint="先使用课程码加入班级" />
     <div v-else class="panel">
       <SkeletonTable v-if="loadingMaterials && !materials.length" :rows="5" :cols="4" />
-      <StateBlock v-else-if="error" state="error" title="资料加载失败" @retry="loadMaterials" />
+      <StateBlock v-else-if="error" state="error" title="资料加载失败" action-label="重试" @retry="loadMaterials" />
       <el-table v-else :data="materials" v-loading="loadingMaterials">
         <el-table-column label="资料标题" min-width="220">
           <template #default="{ row }">
@@ -62,7 +69,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { courseApi } from '../../api/course'
 import SkeletonTable from '../../components/SkeletonTable.vue'
@@ -76,10 +84,12 @@ const TYPE_LABELS = {
   interview: '面试资料',
 }
 
+const route = useRoute()
 const courses = ref([])
 const courseId = ref(null)
 const materials = ref([])
 const loadingCourses = ref(true)
+const coursesError = ref(false)
 const loadingMaterials = ref(false)
 const error = ref(false)
 const previewVisible = ref(false)
@@ -88,16 +98,29 @@ const downloadingId = ref(null)
 
 onMounted(loadCourses)
 
+watch(() => route.query.course_id, (value) => {
+  const requestedId = Number(value)
+  if (!requestedId || requestedId === courseId.value) return
+  if (!courses.value.some((course) => course.id === requestedId)) return
+  courseId.value = requestedId
+  loadMaterials()
+})
+
 async function loadCourses() {
   loadingCourses.value = true
+  coursesError.value = false
   try {
     const data = await courseApi.list()
     courses.value = Array.isArray(data) ? data : []
     if (courses.value.length) {
-      courseId.value = courses.value[0].id
+      const requestedId = Number(route.query.course_id)
+      const requestedCourse = courses.value.find((course) => course.id === requestedId)
+      courseId.value = (requestedCourse || courses.value[0]).id
       await loadMaterials()
     }
-  } catch { /* 拦截器已提示 */ } finally {
+  } catch {
+    coursesError.value = true
+  } finally {
     loadingCourses.value = false
   }
 }

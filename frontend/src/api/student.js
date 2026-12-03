@@ -1,4 +1,4 @@
-import http from './http'
+import http from './http.js'
 
 export const studentApi = {
   /** 学习总览:进度、薄弱点、到期复习、待交作业、待考考试一次返回 */
@@ -13,9 +13,24 @@ export const studentApi = {
       params: { course_id: courseId || undefined, limit },
     })
   },
-  /** 我的课程(已加入) → [{id, name, code, syllabus, semester, overall_progress}] */
-  courses() {
-    return http.get('/student/courses')
+  /** 我的课程(已加入)，支持名称/代码、学期与班级筛选 */
+  courses({ keyword = '', semester = '', classId = null } = {}) {
+    return http.get('/student/courses', {
+      params: {
+        keyword: keyword.trim() || undefined,
+        semester: semester || undefined,
+        class_id: classId || undefined,
+      },
+    })
+  },
+  /** 个人学习统计：课程、作业、考试、错题、复习、面试与掌握度 */
+  learningStats({ courseId = null, classId = null } = {}) {
+    return http.get('/student/learning-stats', {
+      params: {
+        course_id: courseId || undefined,
+        class_id: classId || undefined,
+      },
+    })
   },
   /** 加入课程(幂等) → {course_id, profile_id, joined} */
   enroll(courseId) {
@@ -30,11 +45,11 @@ export const studentApi = {
     // {course_id, kp_id?, type: in_class|variant|code, content, is_correct?}
     return http.post('/student/practice', payload)
   },
-  /** 错题列表 → [{id, kp_id, question_content, error_type, created_at}] */
+  /** 错题列表；考试错题按揭晓权限可选返回 my_answer、correct_answer、analysis */
   wrongQuestions(courseId, limit = 50) {
     return http.get('/student/wrong-questions', { params: { course_id: courseId, limit } })
   },
-  /** 复习计划 → [{id, wrong_question_id, next_review_at, review_count, interval_days, status}] */
+  /** 复习计划；题文需关联错题列表，答案与解析字段按考试揭晓权限可选返回 */
   reviewPlans(courseId, status = 'pending') {
     return http.get('/student/review-plans', { params: { course_id: courseId, status } })
   },

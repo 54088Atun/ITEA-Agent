@@ -8,10 +8,14 @@
 """
 import json
 import logging
+import tempfile
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import (
+    APIRouter, Depends, File, Form, HTTPException, Query, UploadFile,
+)
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
@@ -25,13 +29,16 @@ from app.models.question import Question, QuestionDraft
 from app.models.user import User
 from app.schemas.exam import (
     DraftAdoptRequest, DraftGenerateRequest, ExamCreate, ExamHeartbeat, ExamPlanGenerateRequest,
-    ExamSubmit, QuestionCreate, ShortGradeConfirm,
+    ExamSubmit, QuestionCreate, QuestionImportRequest, ShortGradeConfirm,
 )
 from app.services.exam_plan_generator import generate_exam_plan, normalize_plan
 from app.services.feature_flags import is_enabled
 from app.services.grader import grade_submission
+from app.services.material_parser import IMAGE_EXTS
 from app.services.notifications import notify_task_students
+from app.services.objective_grader import FALSE_SET, TRUE_SET, grade_objective
 from app.services.question_generator import generate_questions
+from app.services.question_importer import parse_question_file, parse_questions_from_text
 from app.services.write_approval import authorize_write, record_executed
 
 logger = logging.getLogger(__name__)
@@ -39,8 +46,6 @@ router = APIRouter(tags=["题库与考试"])
 
 OBJECTIVE_TYPES = {"single", "multiple", "judge"}
 ALL_TYPES = OBJECTIVE_TYPES | {"short"}
-TRUE_SET = {"TRUE", "T", "1", "对", "正确", "是"}
-FALSE_SET = {"FALSE", "F", "0", "错", "错误", "否"}
 
 
 # ---------- 标准化与序列化 ----------
@@ -133,37 +138,8 @@ def _q_out(q: Question, with_answer: bool) -> dict:
     return data
 
 
-def _norm_given(q: Question, given: str) -> str:
-    value = (given or "").strip()
-    if q.type == "judge":
-        upper = value.upper()
-        if upper in TRUE_SET or value in TRUE_SET:
-            return "true"
-        if upper in FALSE_SET or value in FALSE_SET:
-            return "false"
-        return upper.lower()
-    if q.type == "multiple":
-        parts = [p.strip().upper() for p in value.replace("，", ",").split(",") if p.strip()]
-        return ",".join(sorted(set(parts)))
-    return value.upper()
-
-
 def _grade_objective(q: Question, given: str, full_score: int) -> tuple[int, bool]:
-    """客观题计分:多选无错选按比例给分,全对才计为正确"""
-    normalized = _norm_given(q, given)
-    expected = _norm_given(q, q.answer)
-    if q.type != "multiple":
-        ok = normalized == expected
-        return (full_score if ok else 0), ok
-
-    selected = set(normalized.split(",")) if normalized else set()
-    answers = set(expected.split(",")) if expected else set()
-    ok = selected == answers
-    if not selected or not selected.issubset(answers):
-        return 0, False
-    if ok:
-        return full_score, True
-    return round(full_score * len(selected) / len(answers)), False
+    return grade_objective(q, given, full_score)
 
 
 # ---------- 权限 ----------
@@ -296,6 +272,139 @@ def create_question(
     db.commit()
     db.refresh(q)
     return _q_out(q, with_answer=True)
+
+
+def _normalize_imported_items(raw_items) -> tuple[list[dict], list[dict]]:
+    """校验导入题目,保留原始行号便于前端定位"""
+    items = []
+    errors = []
+    for index, raw in enumerate(raw_items or [], start=1):
+        if not isinstance(raw, dict):
+            errors.append({"line": index, "message": "题目格式不合法", "raw": ""})
+            continue
+        data = dict(raw)
+        line = data.pop("_line", None) or index
+        try:
+            norm = _normalize_question(data)
+        except ValueError as exc:
+            errors.append({
+                "line": line,
+                "message": str(exc),
+                "raw": str(data.get("stem") or "")[:120],
+            })
+            continue
+        norm["_line"] = line
+        items.append(norm)
+    return items, errors
+
+
+@router.post("/teacher/questions/import/preview")
+async def preview_question_import(
+    course_id: int = Form(...),
+    file: UploadFile = File(...),
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+):
+    """解析题目文件,返回标准化题目与逐行错误,不落库"""
+    _owned_course(db, course_id, teacher)
+    filename = file.filename or ""
+    suffix = Path(filename).suffix.lower()
+    supported = {".txt", ".md", ".docx", ".xlsx", ".xlsm"}
+    if suffix == ".doc":
+        raise HTTPException(status_code=400, detail="暂不支持 .doc，请另存为 .docx 后上传")
+    if suffix not in supported and suffix not in IMAGE_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="暂不支持该文件格式，请上传 txt/md/docx/xlsx 或图片",
+        )
+
+    try:
+        if suffix in IMAGE_EXTS:
+            from app.api.uploads import _process_image
+
+            recognized = await _process_image(file, teacher, db)
+            if recognized.get("error"):
+                raise HTTPException(status_code=400, detail=recognized["error"])
+            text = recognized.get("text") or ""
+            raw_items, errors = parse_questions_from_text(text)
+        else:
+            data = await file.read()
+            if not data:
+                raise HTTPException(status_code=400, detail="文件内容为空")
+            if len(data) > 10 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="文件过大，上限 10MB")
+            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+            try:
+                tmp.write(data)
+                tmp.close()
+                raw_items, errors = await parse_question_file(
+                    Path(tmp.name), filename,
+                )
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("题目导入解析失败: %s", exc)
+        raise HTTPException(status_code=400, detail="文件解析失败，请检查格式后重试")
+
+    items, norm_errors = _normalize_imported_items(raw_items)
+    all_errors = list(errors) + norm_errors
+    return {
+        "items": items,
+        "errors": all_errors,
+        "summary": {
+            "total": len(items) + len(all_errors),
+            "valid": len(items),
+            "invalid": len(all_errors),
+        },
+    }
+
+
+@router.post("/teacher/questions/import")
+def import_questions(
+    req: QuestionImportRequest,
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+):
+    """把预览确认后的题目批量写入题库(全量校验通过才入库)"""
+    _owned_course(db, req.course_id, teacher)
+    if req.kp_id is not None:
+        kp = db.query(KnowledgePoint).filter(
+            KnowledgePoint.id == req.kp_id,
+            KnowledgePoint.course_id == req.course_id,
+        ).first()
+        if not kp:
+            raise HTTPException(status_code=400, detail="知识点不属于该课程")
+
+    items, errors = _normalize_imported_items(req.items)
+    if errors:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "部分题目不合法，请修正后重试", "errors": errors[:10]},
+        )
+
+    created = []
+    for norm in items:
+        row = Question(
+            teacher_id=teacher.id,
+            course_id=req.course_id,
+            kp_id=req.kp_id,
+            type=norm["type"],
+            stem=norm["stem"],
+            options=json.dumps(norm["options"], ensure_ascii=False),
+            answer=norm["answer"],
+            analysis=norm["analysis"] or None,
+            difficulty=norm["difficulty"],
+            source="import",
+            status="active",
+        )
+        db.add(row)
+        created.append(row)
+    db.commit()
+    return {"created": len(created), "ids": [row.id for row in created]}
 
 
 @router.get("/teacher/questions")
@@ -1188,6 +1297,7 @@ def list_my_exams(
             "course_id": exam.course_id,
             "course_name": courses.get(exam.course_id),
             "duration_minutes": exam.duration_minutes,
+            "start_at": exam.start_at,
             "due_at": exam.due_at,
             "total_score": exam.total_score,
             "question_count": q_counts.get(exam.id, 0),
@@ -1208,6 +1318,8 @@ def start_exam(
     if not is_enabled(db, "feature_exams"):
         raise HTTPException(status_code=403, detail="考试功能已关闭")
     exam = _visible_exam(db, exam_id, student)
+    if exam.start_at and datetime.utcnow() < exam.start_at:
+        raise HTTPException(status_code=403, detail="考试尚未开始")
     if _due_passed(exam):
         raise HTTPException(status_code=400, detail="已过截止时间，无法开始考试")
     record = db.query(ExamRecord).filter(
@@ -1299,11 +1411,15 @@ def get_my_exam(
     db: Session = Depends(get_db),
 ):
     exam = _visible_exam(db, exam_id, student, allow_closed=True)
-    rows = _exam_question_rows(db, exam_id)
     record = db.query(ExamRecord).filter(
         ExamRecord.exam_id == exam.id,
         ExamRecord.student_id == student.id,
     ).first()
+    session = db.query(ExamSession).filter(
+        ExamSession.exam_id == exam.id,
+        ExamSession.student_id == student.id,
+    ).first()
+    rows = _exam_question_rows(db, exam_id) if record or session else []
 
     due_passed = _due_passed(exam)
     reveal = exam.status == "closed" or due_passed
@@ -1347,10 +1463,16 @@ def get_my_exam(
         "description": exam.description,
         "course_id": exam.course_id,
         "duration_minutes": exam.duration_minutes,
+        "start_at": exam.start_at,
         "due_at": exam.due_at,
         "status": exam.status,
         "total_score": exam.total_score,
         "due_passed": due_passed,
+        "can_start": bool(
+            exam.status == "published"
+            and not due_passed
+            and (not exam.start_at or exam.start_at <= datetime.utcnow())
+        ),
         "reveal_answers": reveal,
         "questions": questions,
         "my_record": my_record,

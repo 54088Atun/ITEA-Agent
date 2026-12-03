@@ -10,7 +10,9 @@ from app.models.classroom import (
 from app.models.conversation import Conversation, ChatMessage
 from app.models.knowledge_draft import KnowledgeDraft
 from app.models.interview_assignment import InterviewAssignment
-from app.models.assignment import Assignment, Submission
+from app.models.assignment import (
+    Assignment, AssignmentAnswer, AssignmentQuestion, Submission,
+)
 from app.models.question import Question, QuestionDraft
 from app.models.exam import (
     Exam, ExamPlanDraft, ExamQuestion, ExamRecord, ExamSession,
@@ -28,7 +30,7 @@ __all__ = [
     "PracticeRecord", "InterviewRecord",
     "Classroom", "ClassMember", "CourseEnrollment", "CourseCollaborator", "CourseShare",
     "Conversation", "ChatMessage", "KnowledgeDraft", "InterviewAssignment",
-    "Assignment", "Submission",
+    "Assignment", "AssignmentAnswer", "AssignmentQuestion", "Submission",
     "Question", "QuestionDraft", "Exam", "ExamPlanDraft", "ExamQuestion",
     "ExamRecord", "ExamSession",
     "UploadEvent",

@@ -32,7 +32,7 @@ WRITE_ACTIONS = (
     "class.member_role", "class.member_remove",
     "assignment.create", "assignment.confirm_score",
     "question.create",
-    "exam.publish", "exam.close",
+    "exam.create", "exam.publish", "exam.close",
     "assignment.submit",
 )
 
@@ -517,10 +517,142 @@ def workspace_action(
             db.refresh(row)
             return {"message": "题目已加入题库", "id": row.id}
 
+        if action == "exam.create":
+            if user.role not in ("teacher", "admin"):
+                raise ValueError("仅教师可创建试卷")
+            course_id = int(data.get("course_id") or 0)
+            course = _course_for_teacher(db, course_id, user)
+            class_id = data.get("class_id")
+            if class_id:
+                classroom = _classroom_for_teacher(db, int(class_id), user)
+                if classroom.course_id and classroom.course_id != course.id:
+                    raise ValueError("所选班级不属于该课程")
+            title = str(data.get("title") or "").strip()
+            if not title:
+                raise ValueError("试卷标题不能为空")
+
+            inline_questions = data.get("questions") or []
+            question_ids = data.get("question_ids") or []
+            if not isinstance(inline_questions, list) or not isinstance(question_ids, list):
+                raise ValueError("questions 与 question_ids 必须是数组")
+            if not inline_questions and not question_ids:
+                raise ValueError("请至少提供一道题目（questions 或 question_ids）")
+            if len(inline_questions) + len(question_ids) > 50:
+                raise ValueError("单次组卷最多 50 道题")
+
+            try:
+                per_score = max(1, min(100, int(data.get("per_score") or 5)))
+            except (TypeError, ValueError):
+                per_score = 5
+
+            from app.api.exams import _normalize_question
+
+            selected: list[tuple[Question, int]] = []
+            if question_ids:
+                rows = db.query(Question).filter(
+                    Question.id.in_([int(qid) for qid in question_ids]),
+                    Question.status == "active",
+                ).all()
+                found = {row.id: row for row in rows}
+                for qid in question_ids:
+                    question = found.get(int(qid))
+                    if question is None:
+                        raise ValueError(f"题目 {qid} 不存在或已归档")
+                    if question.course_id != course.id:
+                        raise ValueError(f"题目 {qid} 不属于该课程")
+                    if user.role != "admin" and question.teacher_id != user.id:
+                        raise ValueError(f"题目 {qid} 不是你创建的")
+                    selected.append((question, per_score))
+
+            for index, raw in enumerate(inline_questions, start=1):
+                if not isinstance(raw, dict):
+                    raise ValueError(f"第 {index} 道题格式不合法")
+                norm = _normalize_question(raw)
+                question = Question(
+                    teacher_id=user.id,
+                    course_id=course.id,
+                    kp_id=int(raw["kp_id"]) if raw.get("kp_id") else None,
+                    type=norm["type"],
+                    stem=norm["stem"],
+                    options=json.dumps(norm["options"], ensure_ascii=False),
+                    answer=norm["answer"],
+                    analysis=norm["analysis"] or None,
+                    difficulty=norm["difficulty"],
+                    source="agent",
+                    status="active",
+                )
+                db.add(question)
+                db.flush()
+                score = raw.get("score") or per_score
+                try:
+                    score = max(1, min(100, int(score)))
+                except (TypeError, ValueError):
+                    score = per_score
+                selected.append((question, score))
+
+            try:
+                duration = max(5, min(300, int(data.get("duration_minutes") or 60)))
+            except (TypeError, ValueError):
+                duration = 60
+            due_days = data.get("due_days")
+            due_at = None
+            if due_days:
+                try:
+                    due_at = _now() + timedelta(days=max(1, min(365, int(due_days))))
+                except (TypeError, ValueError):
+                    due_at = None
+
+            publish = bool(data.get("publish"))
+            exam = Exam(
+                teacher_id=user.id,
+                course_id=course.id,
+                class_id=int(class_id) if class_id else None,
+                title=title[:120],
+                description=(data.get("description") or None),
+                duration_minutes=duration,
+                due_at=due_at,
+                total_score=sum(score for _, score in selected),
+                status="published" if publish else "draft",
+            )
+            db.add(exam)
+            db.flush()
+            for sort, (question, score) in enumerate(selected, start=1):
+                db.add(ExamQuestion(
+                    exam_id=exam.id,
+                    question_id=question.id,
+                    score=score,
+                    sort=sort,
+                ))
+            if publish:
+                notify_task_students(
+                    db, "exam", exam.id, exam.title, exam.course_id, exam.class_id,
+                    f"/student/exams?exam_id={exam.id}",
+                )
+            db.commit()
+            db.refresh(exam)
+            return {
+                "message": (
+                    f"已创建试卷《{exam.title}》，共 {len(selected)} 道题，"
+                    f"{'已发布' if publish else '暂存为草稿'}"
+                ),
+                "id": exam.id,
+                "question_count": len(selected),
+                "total_score": exam.total_score,
+            }
+
         if action in ("exam.publish", "exam.close"):
-            exam = db.query(Exam).filter(Exam.id == int(data.get("exam_id") or 0)).first()
+            raw_exam_id = data.get("exam_id")
+            try:
+                exam_id = int(raw_exam_id or 0)
+            except (TypeError, ValueError):
+                raise ValueError("请提供有效的 exam_id")
+            if exam_id <= 0:
+                raise ValueError("请提供有效的 exam_id")
+            exam = db.query(Exam).filter(Exam.id == exam_id).first()
             if not exam:
-                raise ValueError("试卷不存在")
+                raise ValueError(
+                    f"未找到 ID={exam_id} 的试卷，请先用 workspace_overview 确认可操作的试卷"
+                )
             if user.role != "admin" and exam.teacher_id != user.id:
                 raise ValueError("只能操作自己的试卷")
             if action == "exam.publish":

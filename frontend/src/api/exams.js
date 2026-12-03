@@ -10,6 +10,24 @@ export const examApi = {
     // {course_id, kp_id?, type, stem, options:[{key,text}], answer, analysis?, difficulty}
     return http.post('/teacher/questions', data)
   },
+  /** 多格式题目文件预览解析(txt/md/docx/xlsx/图片) */
+  previewQuestionImport(courseId, file) {
+    const form = new FormData()
+    form.append('course_id', String(courseId))
+    form.append('file', file)
+    return http.post('/teacher/questions/import/preview', form, {
+      timeout: 180000,
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+  },
+  /** 把预览确认后的题目批量写入题库 */
+  importQuestions(courseId, items, kpId) {
+    return http.post('/teacher/questions/import', {
+      course_id: courseId,
+      kp_id: kpId ?? null,
+      items,
+    })
+  },
   /** 单题详情(含答案与解析) */
   question(id) {
     return http.get(`/teacher/questions/${id}`)

@@ -24,7 +24,25 @@
       <div class="empty-state">请先在右上角选择一门课程</div>
     </div>
 
-    <div v-else class="plan-wrap">
+    <div v-else class="page__body">
+      <div v-if="stats" class="kpi-grid review-stats">
+        <div class="kpi">
+          <div class="kpi__label">待复习</div>
+          <div class="kpi__value">{{ stats.due_review_count }}<span class="kpi__unit">项</span></div>
+          <div class="kpi__hint">已到复习时间的计划</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi__label">累计复习</div>
+          <div class="kpi__value">{{ stats.completed_review_count }}<span class="kpi__unit">项</span></div>
+          <div class="kpi__hint">已完成全部轮次的计划</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi__label">错题记录</div>
+          <div class="kpi__value">{{ stats.wrong_question_count }}<span class="kpi__unit">道</span></div>
+          <div class="kpi__hint">本课程累计收录</div>
+        </div>
+      </div>
+
       <div v-if="error" class="panel">
         <StateBlock state="error" @retry="load" />
       </div>
@@ -42,16 +60,47 @@
       </div>
 
       <div v-else class="plan-grid">
-        <article v-for="p in plans" :key="p.id" :class="['plan', { 'plan--done': p.status === 'done' }]">
+        <article
+          v-for="p in plans"
+          :key="p.id"
+          :ref="(el) => setPlanRef(el, p)"
+          :class="['plan', {
+            'plan--done': p.status === 'done',
+            'plan--target': p.wrong_question_id === targetWrongId,
+          }]"
+        >
           <header class="plan__head">
             <div class="plan__title">
               错题 #{{ p.wrong_question_id }}
-              <span class="plan__sub">复习计划</span>
+              <span v-if="p.wrong_question_id === targetWrongId" class="plan__target">已定位</span>
+              <span v-else class="plan__sub">复习计划</span>
             </div>
             <el-tag :type="p.status === 'done' ? 'success' : 'warning'" size="small" effect="light">
               {{ p.status === 'done' ? '已完成' : '待复习' }}
             </el-tag>
           </header>
+
+          <section class="review-section">
+            <div class="review-label">题目内容</div>
+            <div
+              v-if="p.question_content"
+              class="review-content md-body"
+              v-html="renderMarkdown(p.question_content)"
+            ></div>
+            <div v-else class="review-content review-content--empty">未获取到对应题文</div>
+          </section>
+          <section v-if="hasValue(p.my_answer)" class="review-section">
+            <div class="review-label">我的作答</div>
+            <div class="review-content review-answer">{{ p.my_answer }}</div>
+          </section>
+          <section v-if="hasValue(p.correct_answer)" class="review-section">
+            <div class="review-label">参考答案</div>
+            <div class="review-content review-answer">{{ p.correct_answer }}</div>
+          </section>
+          <section v-if="hasValue(p.analysis)" class="review-section">
+            <div class="review-label">答案解析</div>
+            <div class="review-content md-body" v-html="renderMarkdown(p.analysis)"></div>
+          </section>
 
           <div class="plan__meta">
             <span class="plan__meta-item">
@@ -75,8 +124,14 @@
 
           <footer class="plan__foot">
             <span class="plan__hint">遗忘曲线 6 轮复习</span>
-            <el-button v-if="p.status !== 'done'" type="success" size="small" @click="complete(p)">
-              <el-icon><Check /></el-icon> 标记已复习
+            <el-button
+              v-if="p.status !== 'done'"
+              type="success"
+              size="small"
+              :loading="completingId === p.id"
+              @click="complete(p)"
+            >
+              <el-icon><Check /></el-icon> 完成本轮复习
             </el-button>
           </footer>
         </article>
@@ -86,29 +141,62 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { studentApi } from '../../api/student'
 import { courseApi } from '../../api/course'
+import { renderMarkdown } from '../../utils/markdown'
 import SkeletonCard from '../../components/SkeletonCard.vue'
 import StateBlock from '../../components/StateBlock.vue'
 
+const route = useRoute()
 const courses = ref([])
 const courseId = ref(null)
 const plans = ref([])
+const stats = ref(null)
 const statusFilter = ref('pending')
 const loading = ref(false)
 const error = ref(false)
+const completingId = ref(null)
+const planElements = new Map()
+
+const targetWrongId = computed(() => {
+  const id = Number(route.query.wrong_question_id)
+  return Number.isInteger(id) && id > 0 ? id : null
+})
 
 onMounted(async () => {
   try {
     const data = await courseApi.list()
     courses.value = Array.isArray(data) ? data : []
     if (courses.value.length) {
-      courseId.value = courses.value[0].id
+      const requestedId = Number(route.query.course_id)
+      const requestedCourse = courses.value.find((course) => course.id === requestedId)
+      courseId.value = (requestedCourse || courses.value[0]).id
+      if (targetWrongId.value) statusFilter.value = 'all'
       await load()
     }
-  } catch { /* ignore */ }
+  } catch { /* 拦截器已提示 */ }
+})
+
+watch(() => route.query.course_id, (value) => {
+  const requestedId = Number(value)
+  if (!requestedId || requestedId === courseId.value) return
+  if (!courses.value.some((course) => course.id === requestedId)) return
+  courseId.value = requestedId
+  plans.value = []
+  load()
+})
+
+watch(targetWrongId, (value) => {
+  if (!value) return
+  if (!plans.value.some((plan) => plan.wrong_question_id === value)) {
+    statusFilter.value = 'all'
+    load()
+  } else {
+    locateTarget()
+  }
 })
 
 async function load() {
@@ -116,24 +204,63 @@ async function load() {
   loading.value = true
   error.value = false
   try {
-    plans.value = await studentApi.reviewPlans(courseId.value, statusFilter.value)
-  } catch {
-    error.value = true
+    const [planResult, wrongResult, statsResult] = await Promise.allSettled([
+      studentApi.reviewPlans(courseId.value, statusFilter.value),
+      studentApi.wrongQuestions(courseId.value, 200),
+      studentApi.learningStats({ courseId: courseId.value }),
+    ])
+    if (planResult.status === 'fulfilled' && wrongResult.status === 'fulfilled') {
+      const wrongMap = new Map(
+        (Array.isArray(wrongResult.value) ? wrongResult.value : []).map((item) => [item.id, item]),
+      )
+      plans.value = (Array.isArray(planResult.value) ? planResult.value : []).map((plan) => {
+        const wrong = wrongMap.get(plan.wrong_question_id)
+        return {
+          ...plan,
+          question_content: wrong?.question_content || '',
+          error_type: wrong?.error_type,
+        }
+      })
+    } else {
+      plans.value = []
+      error.value = true
+    }
+    stats.value = statsResult.status === 'fulfilled' ? statsResult.value : null
+    await locateTarget()
   } finally {
     loading.value = false
   }
 }
 
+function setPlanRef(element, plan) {
+  if (element) planElements.set(plan.wrong_question_id, element)
+  else planElements.delete(plan.wrong_question_id)
+}
+
+async function locateTarget() {
+  if (!targetWrongId.value) return
+  await nextTick()
+  const element = planElements.get(targetWrongId.value)
+  element?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+}
+
 async function complete(plan) {
+  completingId.value = plan.id
   try {
     const res = await studentApi.completeReviewPlan(plan.id)
     if (res.status === 'done') {
-      ElMessage.success('恭喜!该错题已完成全部复习轮次')
+      ElMessage.success('恭喜！该错题已完成全部复习轮次')
     } else {
-      ElMessage.success(`已记录!下一轮复习时间:${formatTime(res.next_review_at)}`)
+      ElMessage.success(`已记录！下一轮复习时间：${formatTime(res.next_review_at)}`)
     }
     await load()
-  } catch { /* 拦截器已提示 */ }
+  } catch { /* 拦截器已提示 */ } finally {
+    completingId.value = null
+  }
+}
+
+function hasValue(value) {
+  return value !== null && value !== undefined
 }
 
 function formatTime(t) {
@@ -143,14 +270,14 @@ function formatTime(t) {
 </script>
 
 <style scoped>
-.plan-wrap { min-height: 200px; }
-
+.page__body { display: flex; flex-direction: column; gap: var(--sp-4); min-height: 200px; }
+.review-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .plan-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
   gap: var(--sp-4);
+  align-items: start;
 }
-
 .plan {
   display: flex;
   flex-direction: column;
@@ -160,69 +287,47 @@ function formatTime(t) {
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-xs);
-  transition: box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease);
+  transition: box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 .plan:hover { box-shadow: var(--shadow-sm); }
-.plan--done { opacity: 0.72; }
-
-.plan__head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-}
+.plan--done { opacity: 0.78; }
+.plan--target { border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary-soft); }
+.plan__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
 .plan__title {
   font-family: var(--font-serif);
   font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text-primary);
 }
-.plan__sub {
+.plan__sub, .plan__target {
   font-family: var(--font-sans);
   font-size: var(--fs-xs);
   font-weight: 400;
-  color: var(--text-secondary);
   margin-left: var(--sp-2);
 }
-
-.plan__meta {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-}
-.plan__meta-item {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
+.plan__sub { color: var(--text-secondary); }
+.plan__target { color: var(--color-primary); }
+.review-section { min-width: 0; }
+.review-label { margin-bottom: var(--sp-1); color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; }
+.review-content {
+  padding: var(--sp-2) var(--sp-3);
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+  border-radius: var(--r-sm);
   font-size: var(--fs-sm);
-  color: var(--text-secondary);
+  line-height: 1.7;
 }
-
-.plan__progress {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-}
+.review-answer { white-space: pre-wrap; }
+.review-content--empty { color: var(--text-placeholder); }
+.plan__meta { display: flex; flex-direction: column; gap: var(--sp-1); }
+.plan__meta-item { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-secondary); }
+.plan__progress { display: flex; align-items: center; gap: var(--sp-3); }
 .plan__progress :deep(.el-progress) { flex: 1; }
-.plan__round {
-  flex-shrink: 0;
-  font-size: var(--fs-xs);
-  color: var(--text-placeholder);
-}
-
-.plan__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding-top: var(--sp-3);
-  border-top: 1px solid var(--border);
-}
+.plan__round { flex-shrink: 0; font-size: var(--fs-xs); color: var(--text-placeholder); }
+.plan__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
 .plan__hint { font-size: var(--fs-xs); color: var(--text-placeholder); }
-
-/* 窄屏单列，避免 360px 最小列宽撑出横向滚动 */
-@media (max-width: 480px) {
-  .plan-grid { grid-template-columns: 1fr; }
+@media (max-width: 600px) {
+  .plan-grid, .review-stats { grid-template-columns: 1fr; }
 }
-
 </style>

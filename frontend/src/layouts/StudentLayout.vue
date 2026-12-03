@@ -5,7 +5,7 @@
     role-label="学生端"
     role-suffix="同学"
     page-title="学生学习空间"
-    :active-menu="route.path"
+    :active-menu="activeMenu"
   >
     <template #nav>
       <el-menu-item index="/student/tutor">
@@ -15,6 +15,10 @@
       <el-menu-item index="/student/classes">
         <el-icon><School /></el-icon>
         <span>我的班级</span>
+      </el-menu-item>
+      <el-menu-item index="/student/courses">
+        <el-icon><Reading /></el-icon>
+        <span>我的课程</span>
       </el-menu-item>
       <el-menu-item index="/student/courseware">
         <el-icon><FolderOpened /></el-icon>
@@ -146,6 +150,11 @@ import { features, loadFeatures } from '../stores/features'
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const activeMenu = computed(() => {
+  if (route.name === 'student-class-detail') return '/student/classes'
+  if (route.name === 'student-course-detail') return '/student/courses'
+  return route.path
+})
 
 const notifs = ref([])
 const notifCount = ref(0)
@@ -213,7 +222,23 @@ async function openNotification(notification) {
   }
   if (notification.link_url) {
     drawerVisible.value = false
-    await router.push(notification.link_url)
+    await router.push(notificationTarget(notification.link_url))
+  }
+}
+
+function notificationTarget(linkUrl) {
+  if (typeof linkUrl !== 'string') return linkUrl
+  const match = linkUrl.match(/^\/student\/(assignments|exams)\?(.+)$/)
+  if (!match) return linkUrl
+  const query = new URLSearchParams(match[2])
+  const key = match[1] === 'assignments' ? 'assignment_id' : 'exam_id'
+  const id = Number(query.get(key))
+  if (!Number.isInteger(id) || id <= 0) return linkUrl
+  query.delete(key)
+  return {
+    name: match[1] === 'assignments' ? 'student-assignment-work' : 'student-exam-work',
+    params: { id },
+    query: Object.fromEntries(query.entries()),
   }
 }
 

@@ -78,9 +78,10 @@
           <el-table-column label="记录时间" width="170">
             <template #default="{ row }">{{ formatTime(row.created_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="100" :fixed="isNarrow ? false : 'right'">
+          <el-table-column label="操作" width="160" :fixed="isNarrow ? false : 'right'">
             <template #default="{ row }">
               <el-button link type="primary" @click="expand(row)">查看</el-button>
+              <el-button link type="success" @click="goReview(row)">去复习</el-button>
             </template>
           </el-table-column>
           <template #empty>
@@ -100,6 +101,18 @@
           <div class="dialog-label">题目内容</div>
           <div class="dialog-body md-body" v-html="renderMarkdown(current.question_content)"></div>
         </div>
+        <div v-if="hasValue(current.my_answer)" class="dialog-section">
+          <div class="dialog-label">我的作答</div>
+          <div class="dialog-body answer-body">{{ current.my_answer }}</div>
+        </div>
+        <div v-if="hasValue(current.correct_answer)" class="dialog-section">
+          <div class="dialog-label">参考答案</div>
+          <div class="dialog-body answer-body">{{ current.correct_answer }}</div>
+        </div>
+        <div v-if="hasValue(current.analysis)" class="dialog-section">
+          <div class="dialog-label">答案解析</div>
+          <div class="dialog-body md-body" v-html="renderMarkdown(current.analysis)"></div>
+        </div>
         <div class="dialog-section">
           <div class="dialog-label">关联知识点</div>
           <el-tag type="warning" effect="light">{{ kpName(current.kp_id) }}</el-tag>
@@ -110,6 +123,10 @@
         <el-alert type="info" :closable="false" style="margin-top: 12px">
           想要深入分析这道错题?请前往「智能助手」粘贴题目内容,助手会引导你理清思路。
         </el-alert>
+      </template>
+      <template #footer>
+        <el-button @click="dialogVisible = false">关闭</el-button>
+        <el-button type="success" @click="goReview(current)">进入对应复习</el-button>
       </template>
     </el-dialog>
 
@@ -162,7 +179,8 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { studentApi } from '../../api/student'
 import { courseApi } from '../../api/course'
@@ -170,6 +188,8 @@ import { renderMarkdown } from '../../utils/markdown'
 import SkeletonTable from '../../components/SkeletonTable.vue'
 import StateBlock from '../../components/StateBlock.vue'
 
+const route = useRoute()
+const router = useRouter()
 const courses = ref([])
 const courseId = ref(null)
 const kpMap = ref({})
@@ -198,13 +218,23 @@ onMounted(async () => {
     const data = await courseApi.list()
     courses.value = Array.isArray(data) ? data : []
     if (courses.value.length) {
-      courseId.value = courses.value[0].id
+      const requestedId = Number(route.query.course_id)
+      const requestedCourse = courses.value.find((course) => course.id === requestedId)
+      courseId.value = (requestedCourse || courses.value[0]).id
       await onCourseChange()
     }
   } catch { /* ignore */ }
 })
 
 onBeforeUnmount(() => narrowQuery.removeEventListener('change', syncNarrow))
+
+watch(() => route.query.course_id, (value) => {
+  const requestedId = Number(value)
+  if (!requestedId || requestedId === courseId.value) return
+  if (!courses.value.some((course) => course.id === requestedId)) return
+  courseId.value = requestedId
+  onCourseChange()
+})
 
 async function onCourseChange() {
   kpMap.value = {}
@@ -236,6 +266,19 @@ async function load() {
 function expand(row) {
   current.value = row
   dialogVisible.value = true
+}
+
+function goReview(row) {
+  if (!row || !courseId.value) return
+  dialogVisible.value = false
+  router.push({
+    name: 'student-review',
+    query: { course_id: courseId.value, wrong_question_id: row.id },
+  })
+}
+
+function hasValue(value) {
+  return value !== null && value !== undefined
 }
 
 function kpName(id) {
@@ -359,4 +402,5 @@ async function addToWrong(item) {
   border-radius: var(--r-sm);
   padding: var(--sp-3);
 }
+.answer-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

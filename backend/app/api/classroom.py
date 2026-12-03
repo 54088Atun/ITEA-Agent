@@ -13,13 +13,15 @@ from app.core.deps import get_current_user, require_teacher, require_student
 from app.models.user import User
 from app.models.course import Course
 from app.models.classroom import (
-    Classroom, ClassMember, CourseEnrollment, ClassAnnouncement,
+    Classroom, ClassCourse, ClassMember, CourseCollaborator, CourseEnrollment,
+    ClassAnnouncement,
 )
 from app.schemas.classroom import (
     ClassCreate, ClassUpdate, ClassOut, ClassMembersOut, ClassMemberOut,
     ClassInviteRequest, ClassMemberRoleUpdate, ClassSelfTitleUpdate,
     ClassTransferRequest, AnnouncementCreate, AnnouncementOut,
-    JoinClassRequest, JoinClassOut, InviteResetOut,
+    JoinClassRequest, JoinClassOut, InviteResetOut, StudentClassCourseOut,
+    StudentClassDetailOut,
 )
 from app.schemas.teacher import ClassStatsOut
 from app.services.class_stats import build_class_stats
@@ -80,6 +82,39 @@ def _class_for_member(db: Session, class_id: int, user: User) -> Classroom:
     raise HTTPException(status_code=403, detail="你不是该班级成员")
 
 
+def _class_course_ids(db: Session, classroom: Classroom) -> list[int]:
+    """返回班级全部课程;关联表未回填的旧数据仍读主课程"""
+    course_ids = [
+        course_id for (course_id,) in db.query(ClassCourse.course_id).filter(
+            ClassCourse.class_id == classroom.id,
+        ).order_by(ClassCourse.id.asc()).all()
+    ]
+    if classroom.course_id and classroom.course_id not in course_ids:
+        course_ids.insert(0, classroom.course_id)
+    return course_ids
+
+
+def _validate_class_courses(
+    db: Session, teacher: User, course_ids: list[int],
+) -> list[int]:
+    """班级课程必须存在,且当前教师是课程所有者或协作者"""
+    result = []
+    for course_id in dict.fromkeys(course_ids):
+        course = db.query(Course).filter(Course.id == course_id).first()
+        if not course:
+            raise HTTPException(status_code=404, detail="课程不存在")
+        manageable = course.teacher_id == teacher.id
+        if not manageable and teacher.role != "admin":
+            manageable = db.query(CourseCollaborator).filter(
+                CourseCollaborator.course_id == course_id,
+                CourseCollaborator.teacher_id == teacher.id,
+            ).first() is not None
+        if teacher.role != "admin" and not manageable:
+            raise HTTPException(status_code=403, detail="只能绑定自己管理的课程")
+        result.append(course_id)
+    return result
+
+
 def _class_out(db: Session, classroom: Classroom, viewer: User | None = None) -> ClassOut:
     course = db.query(Course).filter(Course.id == classroom.course_id).first() \
         if classroom.course_id else None
@@ -91,6 +126,7 @@ def _class_out(db: Session, classroom: Classroom, viewer: User | None = None) ->
         teacher_name=teacher.name if teacher else None,
         course_id=classroom.course_id,
         course_name=course.name if course else None,
+        course_ids=_class_course_ids(db, classroom),
         name=classroom.name,
         semester=classroom.semester,
         description=classroom.description,
@@ -120,50 +156,55 @@ def _ensure_capacity(db: Session, classroom: Classroom) -> None:
 
 
 def _grant_course(db: Session, student_id: int, classroom: Classroom) -> None:
-    """加入班级时授予班级课程的选课关系(幂等);未过审课程不授予"""
-    if not classroom.course_id:
-        return
-    course = db.query(Course).filter(Course.id == classroom.course_id).first()
-    if not course or not is_open_to_students(course):
-        return
-    existing = db.query(CourseEnrollment).filter(
-        CourseEnrollment.course_id == classroom.course_id,
-        CourseEnrollment.student_id == student_id,
-    ).first()
-    if existing:
-        return
-    db.add(CourseEnrollment(
-        course_id=classroom.course_id,
-        student_id=student_id,
-        source="class",
-        class_id=classroom.id,
-    ))
+    """为班级全部开放课程写入选课关系;已有任意来源关系均保持不变"""
+    for course_id in _class_course_ids(db, classroom):
+        course = db.query(Course).filter(Course.id == course_id).first()
+        if not course or not is_open_to_students(course):
+            continue
+        existing = db.query(CourseEnrollment).filter(
+            CourseEnrollment.course_id == course_id,
+            CourseEnrollment.student_id == student_id,
+        ).first()
+        if existing:
+            continue
+        db.add(CourseEnrollment(
+            course_id=course_id,
+            student_id=student_id,
+            source="class",
+            class_id=classroom.id,
+        ))
 
 
 def _revoke_course_if_alone(db: Session, student_id: int, classroom: Classroom) -> None:
-    """退出班级时回收课程可见性:若该生仍在其他同课程班级则不回收"""
-    if not classroom.course_id:
-        return
-    others = (
-        db.query(ClassMember)
-        .join(Classroom, ClassMember.class_id == Classroom.id)
+    """只回收当前班来源选课;同课程仍由其他在读班级提供时转移来源"""
+    other_classes = (
+        db.query(Classroom)
+        .join(ClassMember, ClassMember.class_id == Classroom.id)
         .filter(
             ClassMember.student_id == student_id,
             ClassMember.status == "active",
-            Classroom.course_id == classroom.course_id,
+            ClassMember.role.in_(class_roles.STUDENT_ROLES),
             Classroom.id != classroom.id,
-        )
-        .first()
+        ).all()
     )
-    if others:
-        return
-    enrollment = db.query(CourseEnrollment).filter(
-        CourseEnrollment.course_id == classroom.course_id,
-        CourseEnrollment.student_id == student_id,
-    ).first()
-    # 仅回收"班级来源"的关系,自助/分享/历史迁移保留
-    if enrollment and enrollment.source == "class":
-        db.delete(enrollment)
+    for course_id in _class_course_ids(db, classroom):
+        enrollment = db.query(CourseEnrollment).filter(
+            CourseEnrollment.course_id == course_id,
+            CourseEnrollment.student_id == student_id,
+            CourseEnrollment.source == "class",
+            CourseEnrollment.class_id == classroom.id,
+        ).first()
+        if not enrollment:
+            continue
+        replacement = next(
+            (other for other in other_classes
+             if course_id in _class_course_ids(db, other)),
+            None,
+        )
+        if replacement:
+            enrollment.class_id = replacement.id
+        else:
+            db.delete(enrollment)
 
 
 def _join_member(
@@ -242,17 +283,18 @@ def create_class(
     teacher: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
-    """创建班级;绑定课程后,成员会自动获得该课程可见性"""
-    if req.course_id:
-        course = db.query(Course).filter(Course.id == req.course_id).first()
-        if not course:
-            raise HTTPException(status_code=404, detail="课程不存在")
-        if teacher.role != "admin" and course.teacher_id != teacher.id:
-            raise HTTPException(status_code=403, detail="只能绑定自己的课程")
+    """创建班级;主课程保持兼容,全部绑定课程向班级成员开放"""
+    course_ids = list(req.course_ids or [])
+    if req.course_id is not None:
+        course_ids.insert(0, req.course_id)
+    course_ids = _validate_class_courses(db, teacher, course_ids)
+    primary_course_id = req.course_id if req.course_id is not None else (
+        course_ids[0] if course_ids else None
+    )
 
     classroom = Classroom(
         teacher_id=teacher.id,
-        course_id=req.course_id,
+        course_id=primary_course_id,
         name=req.name,
         semester=req.semester,
         description=req.description,
@@ -264,6 +306,9 @@ def create_class(
         status="active",
     )
     db.add(classroom)
+    db.flush()
+    for course_id in course_ids:
+        db.add(ClassCourse(class_id=classroom.id, course_id=course_id))
     db.commit()
     db.refresh(classroom)
     logger.info("班级创建: %s (teacher=%s)", classroom.name, teacher.id)
@@ -310,21 +355,45 @@ def update_class(
     db: Session = Depends(get_db),
 ):
     classroom = _owned_class(db, class_id, teacher)
-    if req.course_id is not None and req.course_id != classroom.course_id:
-        course = db.query(Course).filter(Course.id == req.course_id).first()
-        if not course:
-            raise HTTPException(status_code=404, detail="课程不存在")
-        if teacher.role != "admin" and course.teacher_id != teacher.id:
-            raise HTTPException(status_code=403, detail="只能绑定自己的课程")
+    courses_changed = False
+    if req.course_ids is not None:
+        course_ids = list(req.course_ids)
+        if req.course_id is not None:
+            course_ids.insert(0, req.course_id)
+        course_ids = _validate_class_courses(db, teacher, course_ids)
+        classroom.course_id = req.course_id if req.course_id is not None else (
+            classroom.course_id if classroom.course_id in course_ids
+            else (course_ids[0] if course_ids else None)
+        )
+        existing_rows = db.query(ClassCourse).filter(
+            ClassCourse.class_id == classroom.id,
+        ).all()
+        existing_ids = {row.course_id for row in existing_rows}
+        for row in existing_rows:
+            if row.course_id not in course_ids:
+                db.delete(row)
+        for course_id in course_ids:
+            if course_id not in existing_ids:
+                db.add(ClassCourse(class_id=classroom.id, course_id=course_id))
+        courses_changed = True
+    elif req.course_id is not None:
+        _validate_class_courses(db, teacher, [req.course_id])
+        if not db.query(ClassCourse).filter(
+            ClassCourse.class_id == classroom.id,
+            ClassCourse.course_id == req.course_id,
+        ).first():
+            db.add(ClassCourse(class_id=classroom.id, course_id=req.course_id))
+        courses_changed = classroom.course_id != req.course_id
         classroom.course_id = req.course_id
-        # 绑定新课程后,为现有成员补授可见性(旧课程关系不自动回收)
+    if courses_changed:
+        # 新增课程为现有成员补授可见性;移除课程不回收历史选课。
         members = db.query(ClassMember).filter(
             ClassMember.class_id == classroom.id,
             ClassMember.status == "active",
         ).all()
-        for m in members:
-            if m.role in class_roles.STUDENT_ROLES:
-                _grant_course(db, m.student_id, classroom)
+        for member in members:
+            if member.role in class_roles.STUDENT_ROLES:
+                _grant_course(db, member.student_id, classroom)
     if req.max_students is not None:
         current = _active_student_count(db, classroom.id)
         if req.max_students < current:
@@ -760,6 +829,69 @@ def create_announcement(
 
 # ---------- 学生端 ----------
 
+@router.get("/{class_id}/student-detail", response_model=StudentClassDetailOut)
+def student_class_detail(
+    class_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """班级成员只读详情;归档不影响查看,不返回邀请码或他人学情"""
+    classroom = db.query(Classroom).filter(Classroom.id == class_id).first()
+    if not classroom:
+        raise HTTPException(status_code=404, detail="班级不存在")
+    member = class_roles.active_member(db, class_id, user.id)
+    if user.role != "admin" and not member:
+        raise HTTPException(status_code=403, detail="你不是该班级成员")
+
+    course_ids = _class_course_ids(db, classroom)
+    courses = db.query(Course).filter(
+        Course.id.in_(course_ids or [0]),
+        Course.deleted_at.is_(None),
+        Course.audit_status == "approved",
+    ).all()
+    teacher_ids = {classroom.teacher_id}
+    teacher_ids.update(course.teacher_id for course in courses)
+    teachers = {
+        teacher.id: teacher.name
+        for teacher in db.query(User).filter(User.id.in_(teacher_ids)).all()
+    }
+    courses_by_id = {course.id: course for course in courses}
+    announcements = (
+        db.query(ClassAnnouncement, User)
+        .join(User, ClassAnnouncement.author_id == User.id)
+        .filter(ClassAnnouncement.class_id == classroom.id)
+        .order_by(ClassAnnouncement.id.desc())
+        .limit(50)
+        .all()
+    )
+    return StudentClassDetailOut(
+        id=classroom.id,
+        name=classroom.name,
+        semester=classroom.semester,
+        description=classroom.description,
+        my_role=class_roles.my_role(db, classroom, user),
+        member_count=_active_student_count(db, classroom.id),
+        teacher_name=teachers.get(classroom.teacher_id),
+        courses=[
+            StudentClassCourseOut(
+                id=course_id,
+                name=courses_by_id[course_id].name,
+                code=courses_by_id[course_id].code,
+                semester=courses_by_id[course_id].semester,
+                teacher_name=teachers.get(courses_by_id[course_id].teacher_id),
+            )
+            for course_id in course_ids if course_id in courses_by_id
+        ],
+        announcements=[
+            AnnouncementOut(
+                id=ann.id, class_id=ann.class_id, author_id=ann.author_id,
+                author_name=author.name, content=ann.content, created_at=ann.created_at,
+            )
+            for ann, author in announcements
+        ],
+    )
+
+
 @router.get("/student/mine", response_model=list[ClassOut])
 def my_classes(
     student: User = Depends(require_student),
@@ -796,6 +928,8 @@ def join_class(
         ClassMember.status == "active",
     ).first()
     if existing:
+        _grant_course(db, student.id, classroom)
+        db.commit()
         return JoinClassOut(
             class_id=classroom.id, class_name=classroom.name,
             course_id=classroom.course_id, joined=True,
@@ -808,8 +942,8 @@ def join_class(
     if classroom.invite_used >= classroom.invite_max_uses:
         raise HTTPException(status_code=400, detail="邀请码使用次数已用尽")
 
-    if classroom.course_id:
-        course = db.query(Course).filter(Course.id == classroom.course_id).first()
+    for course_id in _class_course_ids(db, classroom):
+        course = db.query(Course).filter(Course.id == course_id).first()
         if not course:
             raise HTTPException(status_code=404, detail="课程不存在")
         if not is_open_to_students(course):

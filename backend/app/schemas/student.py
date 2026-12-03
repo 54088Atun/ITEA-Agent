@@ -10,6 +10,9 @@ class WrongQuestionOut(BaseModel):
     question_content: str
     error_type: Optional[str] = None
     created_at: datetime
+    my_answer: Optional[str] = None
+    correct_answer: Optional[str] = None
+    analysis: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -22,6 +25,9 @@ class ReviewPlanOut(BaseModel):
     review_count: int
     interval_days: int
     status: str
+    my_answer: Optional[str] = None
+    correct_answer: Optional[str] = None
+    analysis: Optional[str] = None
 
     class Config:
         from_attributes = True
