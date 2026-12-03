@@ -51,20 +51,14 @@
               <el-form-item prop="password" label="密码">
                 <el-input v-model="loginForm.password" type="password" placeholder="请输入密码" size="large" :prefix-icon="Lock" show-password @input="clearLoginError" />
               </el-form-item>
-              <p v-if="judgeFilled" class="auth__judge">
-                <span>评委体验 · 已填入 {{ judgeEmail }}</span>
-                <el-link type="primary" :underline="false" @click="clearJudgeAccount">清空</el-link>
-              </p>
-              <el-button
-                v-else
-                text
-                type="primary"
-                size="small"
-                class="auth__judge-fill"
-                @click="fillJudgeAccount"
-              >
-                填入评委体验账号（管理员视角）
-              </el-button>
+              <div class="auth__demo">
+                <div class="auth__demo-actions">
+                  <el-button size="small" @click="fillDemoAccount('admin')">演示管理员</el-button>
+                  <el-button size="small" @click="fillDemoAccount('teacher')">演示老师</el-button>
+                  <el-button size="small" @click="fillDemoAccount('student')">演示学生</el-button>
+                </div>
+                <p class="auth__demo-tip">仅填充账号密码，登录前仍需输入图形验证码。</p>
+              </div>
               <el-form-item v-if="captcha.required" label="验证码">
                 <div class="auth__captcha">
                   <el-input
@@ -294,10 +288,11 @@ const loginFormRef = ref()
 const regFormRef = ref()
 
 const loginForm = reactive({ email: '', password: '' })
-// 评审演示用管理员账号:进入登录页自动填入,可一键清空后改用其他账号
-const judgeEmail = 'judge@campus.edu'
-const judgePassword = 'Demo@123456'
-const judgeFilled = ref(false)
+const demoAccounts = {
+  admin: { email: 'judge@campus.edu', password: 'Demo@123456' },
+  teacher: { email: 't1001@campus.edu', password: 'Demo@123456' },
+  student: { email: '2023010101@campus.edu', password: 'Demo@123456' },
+}
 const regForm = reactive({ name: '', email: '', password: '', role: initialRole, emailCode: '' })
 const captcha = reactive({ required: false, id: '', image: '' })
 const captchaCode = ref('')
@@ -330,7 +325,6 @@ const forgotMaskedEmail = ref('')
 let forgotTimer = null
 
 onMounted(() => {
-  fillJudgeAccount()
   loadCaptcha()
 })
 onUnmounted(() => {
@@ -339,17 +333,10 @@ onUnmounted(() => {
   clearInterval(forgotTimer)
 })
 
-function fillJudgeAccount() {
-  loginForm.email = judgeEmail
-  loginForm.password = judgePassword
-  judgeFilled.value = true
-  clearLoginError()
-}
-
-function clearJudgeAccount() {
-  loginForm.email = ''
-  loginForm.password = ''
-  judgeFilled.value = false
+function fillDemoAccount(role) {
+  const account = demoAccounts[role]
+  loginForm.email = account.email
+  loginForm.password = account.password
   clearLoginError()
 }
 
@@ -852,21 +839,26 @@ function resetForgot() {
   margin-bottom: var(--sp-3);
   font-size: var(--fs-xs);
 }
-/* 评委体验账号:自动填充提示与一键回填入口 */
-.auth__judge {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
+/* 演示账号：仅填充表单，不自动提交 */
+.auth__demo {
   margin: calc(var(--sp-4) * -1 + 2px) 0 var(--sp-3);
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
 }
-.auth__judge-fill {
-  height: auto;
-  margin: calc(var(--sp-4) * -1 + 2px) 0 var(--sp-3);
-  padding: 0;
+.auth__demo-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+.auth__demo-actions :deep(.el-button) {
+  width: 100%;
+  margin: 0;
+  padding-right: var(--sp-2);
+  padding-left: var(--sp-2);
+}
+.auth__demo-tip {
+  margin-top: var(--sp-2);
   font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
 }
 .auth__captcha {
   display: flex;
