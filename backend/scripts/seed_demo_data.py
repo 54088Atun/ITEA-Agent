@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core.security import hash_password  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
 from app.models.assignment import (  # noqa: E402
     Assignment, AssignmentAnswer, AssignmentQuestion, Submission,
@@ -102,12 +103,21 @@ WRONG_QUESTIONS = [
 ]
 
 
-def _get_user(db, email, role):
+def _get_user(db, email, role, password):
     user = db.query(User).filter(User.email == email).first()
     if not user:
-        raise SystemExit(
-            f"账号不存在: {email}。请先注册/创建该{role}账号后再运行本脚本。"
+        # 与登录页「演示老师/演示学生」按钮配套的账号,不存在则自动创建
+        user = User(
+            email=email,
+            name="演示老师" if role == "teacher" else "演示学生",
+            role=role,
+            password_hash=hash_password(password),
+            status="active",
+            email_verified_at=datetime.utcnow(),
         )
+        db.add(user)
+        db.flush()
+        print(f"created {role}: {email}")
     user.status = "active"
     user.role = user.role or role
     user.email_verified_at = user.email_verified_at or datetime.utcnow()
@@ -478,16 +488,18 @@ def clean(db, teacher):
 
 def main():
     parser = argparse.ArgumentParser(description="生成学生端演示数据")
-    parser.add_argument("--student-email", default="student@test.com")
-    parser.add_argument("--teacher-email", default="teacher@test.com")
+    parser.add_argument("--student-email", default="2023010101@campus.edu")
+    parser.add_argument("--teacher-email", default="t1001@campus.edu")
+    parser.add_argument("--password", default="Demo@123456",
+                        help="账号不存在时的初始密码(与登录页演示按钮一致)")
     parser.add_argument("--course-id", type=int, default=None)
     parser.add_argument("--clean", action="store_true", help="先清理演示数据再重建")
     args = parser.parse_args()
 
     db = SessionLocal()
     try:
-        student = _get_user(db, args.student_email, "student")
-        teacher = _get_user(db, args.teacher_email, "teacher")
+        student = _get_user(db, args.student_email, "student", args.password)
+        teacher = _get_user(db, args.teacher_email, "teacher", args.password)
         if args.clean:
             clean(db, teacher)
         course = _ensure_course(db, teacher, args.course_id)
