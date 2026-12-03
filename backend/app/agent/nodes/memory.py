@@ -363,6 +363,10 @@ def memory_write_node(state: AgentState) -> dict:
                 kp_id=kp_id,  # 未匹配到知识点时为 None(字段可空)
                 question_content=content,
                 error_type=_safe_memory_text(wq.get("error_type") or "概念不清", 50),
+                my_answer=_safe_memory_text(wq.get("my_answer"), 2000) or None,
+                correct_answer=_safe_memory_text(wq.get("correct_answer"), 2000) or None,
+                analysis=_safe_memory_text(wq.get("analysis"), 4000) or None,
+                ai_analysis=_safe_memory_text(wq.get("ai_analysis"), 4000) or None,
             )
             db.add(new_wq)
             db.flush()

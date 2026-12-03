@@ -170,12 +170,15 @@ async def review_node(state: AgentState) -> dict:
 
     profile_updates: dict = {}
 
-    # 4.1 错题录入
+    # 4.1 错题录入(含作答、标准答案与 AI 复盘分析,供错题本展示)
     if error_analysis:
         profile_updates["wrong_questions"] = [{
             "knowledge_point": error_analysis.get("kp_name", ""),
-            "question_summary": user_input[:200],
+            "question_summary": (error_analysis.get("question") or user_input)[:2000],
             "error_type": error_analysis.get("error_type", "概念不清"),
+            "my_answer": error_analysis.get("my_answer", ""),
+            "correct_answer": error_analysis.get("correct_answer", ""),
+            "analysis": error_analysis.get("analysis", ""),
             "ai_analysis": error_analysis.get("explanation", ""),
         }]
 

@@ -756,6 +756,16 @@ def _exam_answer_fields(
     return result
 
 
+def _answer_view_fields(db: Session, student_id: int, wrong: WrongQuestion) -> dict:
+    """作答/答案/解析:优先使用错题本存储值,考试来源再按揭晓口径回填"""
+    exam_fields = _exam_answer_fields(db, student_id, wrong)
+    return {
+        "my_answer": wrong.my_answer or exam_fields.get("my_answer"),
+        "correct_answer": wrong.correct_answer or exam_fields.get("correct_answer"),
+        "analysis": wrong.analysis or exam_fields.get("analysis"),
+    }
+
+
 def _wrong_question_out(db: Session, student_id: int, wrong: WrongQuestion):
     return WrongQuestionOut(
         id=wrong.id,
@@ -763,7 +773,8 @@ def _wrong_question_out(db: Session, student_id: int, wrong: WrongQuestion):
         question_content=wrong.question_content,
         error_type=wrong.error_type,
         created_at=wrong.created_at,
-        **_exam_answer_fields(db, student_id, wrong),
+        ai_analysis=wrong.ai_analysis,
+        **_answer_view_fields(db, student_id, wrong),
     )
 
 
@@ -834,7 +845,7 @@ def list_review_plans(
             review_count=plan.review_count,
             interval_days=plan.interval_days,
             status=plan.status,
-            **_exam_answer_fields(db, student.id, wrong_map[plan.wrong_question_id]),
+            **_answer_view_fields(db, student.id, wrong_map[plan.wrong_question_id]),
         )
         for plan in plans if plan.wrong_question_id in wrong_map
     ]
@@ -1159,6 +1170,92 @@ def create_wrong_question(
         id=wq.id, kp_id=wq.kp_id, question_content=wq.question_content,
         error_type=wq.error_type, created_at=wq.created_at,
     )
+
+
+@router.post("/wrong-questions/{wrong_id}/ai-analyze", response_model=WrongQuestionOut)
+async def analyze_wrong_question(
+    wrong_id: int,
+    student: User = Depends(require_student),
+    db: Session = Depends(get_db),
+):
+    """对错题本中的题目做 AI 复盘,并把错因分析写回该错题记录"""
+    from app.agent.llm import llm_invoke
+
+    profile_ids = [
+        p.id for p in db.query(StudentProfile).filter(
+            StudentProfile.user_id == student.id,
+        ).all()
+    ]
+    wrong = db.query(WrongQuestion).filter(
+        WrongQuestion.id == wrong_id,
+        WrongQuestion.profile_id.in_(profile_ids or [0]),
+    ).first()
+    if not wrong:
+        raise HTTPException(status_code=404, detail="错题不存在")
+
+    profile = db.get(StudentProfile, wrong.profile_id)
+    course_id = profile.course_id if profile else None
+    kp_name = ""
+    if wrong.kp_id:
+        kp = db.get(KnowledgePoint, wrong.kp_id)
+        kp_name = kp.name if kp else ""
+
+    system_prompt = (
+        "你是 ITEA-Agent 的错题复盘助手。请根据题目、学生作答与参考答案,"
+        "输出严格 JSON(不要 Markdown 代码块):\n"
+        '{"error_type":"概念不清|逻辑错误|语法错误|思路偏差",'
+        '"kp_name":"知识点名称","explanation":"错因分析与改进建议,200字内"}\n'
+        "要求:指出思维盲区与下一步怎么练,不直接公布答案;信息不足时基于已有内容分析。"
+    )
+    user_prompt = (
+        f"题目:{wrong.question_content}\n"
+        f"学生作答:{wrong.my_answer or '未提供'}\n"
+        f"参考答案:{wrong.correct_answer or '未提供'}\n"
+        f"标准解析:{wrong.analysis or '未提供'}\n"
+        f"知识点:{kp_name or '未提供'}\n"
+        f"错误类型:{wrong.error_type or '未提供'}"
+    )
+    try:
+        raw = await llm_invoke(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.2,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error("错题 AI 分析失败(wrong=%s): %s", wrong_id, e)
+        raise HTTPException(status_code=503, detail="AI 分析暂不可用,请稍后重试")
+
+    text = str(raw or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        if text.lower().startswith("json"):
+            text = text[4:]
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        data = {}
+    explanation = str((data or {}).get("explanation") or text).strip()[:4000]
+    if not explanation:
+        raise HTTPException(status_code=502, detail="AI 未返回有效分析,请稍后重试")
+
+    error_type = str((data or {}).get("error_type") or "").strip()
+    if error_type in ("概念不清", "逻辑错误", "语法错误", "思路偏差"):
+        wrong.error_type = error_type
+    if not wrong.kp_id and course_id:
+        new_kp_name = str((data or {}).get("kp_name") or "").strip()
+        if new_kp_name:
+            kp = db.query(KnowledgePoint).filter(
+                KnowledgePoint.course_id == course_id,
+                KnowledgePoint.name.like(f"%{new_kp_name}%"),
+            ).first()
+            if kp:
+                wrong.kp_id = kp.id
+    wrong.ai_analysis = explanation
+    db.commit()
+    db.refresh(wrong)
+    return _wrong_question_out(db, student.id, wrong)
 
 
 # ---------- 面试作业(教师发布后学生可见) ----------

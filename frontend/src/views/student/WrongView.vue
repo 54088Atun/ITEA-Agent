@@ -113,6 +113,10 @@
           <div class="dialog-label">答案解析</div>
           <div class="dialog-body md-body" v-html="renderMarkdown(current.analysis)"></div>
         </div>
+        <div v-if="hasValue(current.ai_analysis)" class="dialog-section">
+          <div class="dialog-label">AI 复盘分析</div>
+          <div class="dialog-body md-body ai-analysis" v-html="renderMarkdown(current.ai_analysis)"></div>
+        </div>
         <div class="dialog-section">
           <div class="dialog-label">关联知识点</div>
           <el-tag type="warning" effect="light">{{ kpName(current.kp_id) }}</el-tag>
@@ -121,10 +125,13 @@
           </el-tag>
         </div>
         <el-alert type="info" :closable="false" style="margin-top: 12px">
-          想要深入分析这道错题?请前往「智能助手」粘贴题目内容,助手会引导你理清思路。
+          点击下方「AI 分析这道题」，助手会结合你的作答与解析生成错因分析，并自动保存到这道错题里。
         </el-alert>
       </template>
       <template #footer>
+        <el-button :loading="analyzing" type="primary" @click="analyzeCurrent">
+          {{ current?.ai_analysis ? '重新 AI 分析' : 'AI 分析这道题' }}
+        </el-button>
         <el-button @click="dialogVisible = false">关闭</el-button>
         <el-button type="success" @click="goReview(current)">进入对应复习</el-button>
       </template>
@@ -199,6 +206,7 @@ const error = ref(false)
 const dialogVisible = ref(false)
 const current = ref(null)
 const generating = ref(false)
+const analyzing = ref(false)
 const practiceVisible = ref(false)
 const practiceItems = ref([])
 const practiceRecommendation = ref(null)
@@ -312,6 +320,20 @@ async function generate() {
   }
 }
 
+async function analyzeCurrent() {
+  if (!current.value) return
+  analyzing.value = true
+  try {
+    const updated = await studentApi.analyzeWrongQuestion(current.value.id)
+    const idx = records.value.findIndex((row) => row.id === updated.id)
+    if (idx >= 0) records.value[idx] = updated
+    current.value = updated
+    ElMessage.success('AI 分析已写回错题本')
+  } catch { /* 拦截器已提示 */ } finally {
+    analyzing.value = false
+  }
+}
+
 async function addToWrong(item) {
   try {
     await studentApi.createWrongQuestion({
@@ -403,4 +425,8 @@ async function addToWrong(item) {
   padding: var(--sp-3);
 }
 .answer-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai-analysis {
+  border-left: 3px solid var(--color-primary);
+  background: var(--bg-subtle);
+}
 </style>

@@ -49,6 +49,10 @@ export const studentApi = {
   wrongQuestions(courseId, limit = 50) {
     return http.get('/student/wrong-questions', { params: { course_id: courseId, limit } })
   },
+  /** AI 复盘单道错题并把分析写回错题本 */
+  analyzeWrongQuestion(id) {
+    return http.post(`/student/wrong-questions/${id}/ai-analyze`, null, { timeout: 120000 })
+  },
   /** 复习计划；题文需关联错题列表，答案与解析字段按考试揭晓权限可选返回 */
   reviewPlans(courseId, status = 'pending') {
     return http.get('/student/review-plans', { params: { course_id: courseId, status } })

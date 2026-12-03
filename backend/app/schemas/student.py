@@ -13,6 +13,7 @@ class WrongQuestionOut(BaseModel):
     my_answer: Optional[str] = None
     correct_answer: Optional[str] = None
     analysis: Optional[str] = None
+    ai_analysis: Optional[str] = None
 
     class Config:
         from_attributes = True

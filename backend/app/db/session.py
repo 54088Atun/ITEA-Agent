@@ -108,6 +108,13 @@ def _migrate_sqlite_columns():
                     "UPDATE users SET email_verified_at = COALESCE(created_at, CURRENT_TIMESTAMP)"
                     " WHERE email_verified_at IS NULL"
                 ))
+            rows = conn.execute(text("PRAGMA table_info(wrong_questions)")).fetchall()
+            wrong_columns = {row[1] for row in rows}
+            for name in ("my_answer", "correct_answer", "analysis", "ai_analysis"):
+                if rows and name not in wrong_columns:
+                    conn.execute(text(
+                        f"ALTER TABLE wrong_questions ADD COLUMN {name} TEXT NULL"
+                    ))
             _merge_duplicate_review_plans_sqlite(conn)
     except Exception:  # 迁移失败不阻断启动
         pass
@@ -295,6 +302,10 @@ def _migrate_exam_record_columns():
         "wrong_questions": {
             "source_type": "VARCHAR(30) NULL COMMENT 'manual/exam_record 等来源'",
             "source_id": "VARCHAR(100) NULL COMMENT '来源内唯一标识'",
+            "my_answer": "TEXT NULL COMMENT '学生作答'",
+            "correct_answer": "TEXT NULL COMMENT '参考答案'",
+            "analysis": "TEXT NULL COMMENT '标准答案解析'",
+            "ai_analysis": "TEXT NULL COMMENT 'AI 复盘分析'",
         },
         "users": {
             "token_version": "INT NOT NULL DEFAULT 0 COMMENT '令牌版本号'",
